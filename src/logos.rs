@@ -1,22 +1,9 @@
-//! Logos des widgets. Ceux des widgets connus sont dans l'exe, pour s'afficher hors
-//! ligne et avant la première réponse de GitHub.
+//! Logos des widgets, lus depuis le champ `logo` de leur `widget.json`. Aucun logo n'est
+//! intégré au hub tant que les nouveaux logos ne sont pas validés.
 
 use eframe::egui::ColorImage;
 
 use crate::style;
-
-const CONTRIB: &[u8] = include_bytes!("../assets/logos/contrib-widget.png");
-const CLAUDE_USAGE: &[u8] = include_bytes!("../assets/logos/claude-usage.png");
-
-pub fn embedded(id: &str) -> Option<ColorImage> {
-    let bytes = match id {
-        "contrib-widget" => CONTRIB,
-        "claude-usage" => CLAUDE_USAGE,
-        _ => return None,
-    };
-    // Fichiers embarqués, vérifiés par le test ci-dessous.
-    decode(bytes).ok()
-}
 
 /// PNG carré réduit à `LOGO_PIXELS` de côté.
 pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
@@ -37,17 +24,4 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
         [side as usize, side as usize],
         logo.as_raw(),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn embedded_logos_decode() {
-        for id in ["contrib-widget", "claude-usage"] {
-            let logo = embedded(id).unwrap();
-            assert_eq!(logo.resolution(), [style::LOGO_PIXELS as usize; 2]);
-        }
-    }
 }

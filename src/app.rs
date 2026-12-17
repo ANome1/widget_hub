@@ -15,7 +15,6 @@ use crate::config::Config;
 use crate::fonts;
 use crate::journal;
 use crate::local::{LocalState, WidgetSettings};
-use crate::logos;
 use crate::style::{self, Look, Theme};
 use crate::titlebar;
 use crate::worker::{Msg, Order, Remote, Stage, Worker};
@@ -142,16 +141,7 @@ pub struct HubApp {
 impl HubApp {
     pub fn new(ctx: &egui::Context, config: Config) -> Self {
         Self {
-            rows: KNOWN
-                .iter()
-                .map(|known| {
-                    let mut row = Row::new(known);
-                    if let Some(image) = logos::embedded(&row.manifest.id) {
-                        row.set_logo(ctx, image);
-                    }
-                    row
-                })
-                .collect(),
+            rows: KNOWN.iter().map(Row::new).collect(),
             worker: Worker::spawn(ctx.clone()),
             config,
             pending_remotes: KNOWN.len(),

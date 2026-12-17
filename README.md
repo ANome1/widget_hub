@@ -10,7 +10,7 @@ Chaque widget reste installable seul avec son `Setup.exe` : le hub ne fait que p
 
 | Ligne d'un widget | D'où ça vient |
 |---|---|
-| Logo | `logo` du `widget.json` (PNG carré, lu au tag de la release) ; sinon le logo intégré au hub |
+| Logo | `logo` du `widget.json` (PNG carré, lu au tag de la release) |
 | Version installée | `DisplayVersion` sous `HKCU\…\Uninstall\{AppId}_is1`, écrit par Inno Setup |
 | Dernière version | `releases/latest` de l'API GitHub, au lancement et sur **Actualiser** |
 | Lancé ou non | liste des processus, relue toutes les 4 s |
