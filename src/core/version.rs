@@ -54,10 +54,11 @@ pub enum Offer {
 }
 
 pub fn offer(installed: Option<Version>, latest: Option<Version>) -> Offer {
-    // TODO(human)
     match (installed, latest) {
         (None, Some(latest)) => Offer::Install(latest),
-        (Some(from), Some(to)) if from != to => Offer::Update { from, to },
+        // Strictement plus récente : une release plus ancienne que l'installé (version
+        // de dev compilée en local) n'est jamais proposée.
+        (Some(from), Some(to)) if to > from => Offer::Update { from, to },
         (Some(installed), Some(_)) => Offer::Current(installed),
         (Some(installed), None) => Offer::Installed(installed),
         (None, None) => Offer::Nothing,
