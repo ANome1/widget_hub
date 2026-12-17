@@ -14,12 +14,12 @@ use hub_core::release::{self, Asset, Release};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-use crate::style;
+use crate::logos;
 
 const API: &str = "https://api.github.com/repos";
 const RAW: &str = "https://raw.githubusercontent.com";
 const MAX_JSON: u64 = 512 * 1024;
-const MAX_SCREENSHOT: u64 = 8 * 1024 * 1024;
+const MAX_LOGO: u64 = 2 * 1024 * 1024;
 const MAX_INSTALLER: u64 = 200 * 1024 * 1024;
 
 pub struct GitHub {
@@ -69,20 +69,11 @@ impl GitHub {
         Ok(manifest)
     }
 
-    /// Capture lue au tag de la release, réduite à `THUMB_PIXELS` de large.
-    pub fn screenshot(&self, repo: &str, tag: &str, path: &str) -> Result<ColorImage, String> {
+    /// Logo lu au tag de la release.
+    pub fn logo(&self, repo: &str, tag: &str, path: &str) -> Result<ColorImage, String> {
         let url = format!("{RAW}/{OWNER}/{repo}/{tag}/{path}");
-        let bytes = self.get_bytes(&url, MAX_SCREENSHOT)?;
-        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .map_err(|error| format!("capture {path} illisible : {error}"))?;
-        let width = style::THUMB_PIXELS.min(image.width()).max(1);
-        let height =
-            (image.height() as u64 * width as u64 / image.width().max(1) as u64).max(1) as u32;
-        let thumb = image.thumbnail_exact(width, height).to_rgba8();
-        Ok(ColorImage::from_rgba_unmultiplied(
-            [thumb.width() as usize, thumb.height() as usize],
-            thumb.as_raw(),
-        ))
+        let bytes = self.get_bytes(&url, MAX_LOGO)?;
+        logos::decode(&bytes).map_err(|error| format!("logo {path} illisible : {error}"))
     }
 
     /// Télécharge l'installeur dans `dir` et vérifie son empreinte avant de le rendre.

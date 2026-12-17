@@ -9,6 +9,7 @@ mod fonts;
 mod github;
 mod journal;
 mod local;
+mod logos;
 mod monitors;
 mod single_instance;
 mod style;

@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response, Role, Sense,
     Stroke, StrokeKind, TextFormat, Vec2, WidgetInfo,
-    epaint::RectShape,
     text::{LayoutJob, TextWrapping},
 };
 use hub_core::catalog::{KNOWN, Known};
@@ -16,6 +15,7 @@ use crate::config::Config;
 use crate::fonts;
 use crate::journal;
 use crate::local::{LocalState, WidgetSettings};
+use crate::logos;
 use crate::style::{self, Look, Theme};
 use crate::titlebar;
 use crate::worker::{Msg, Order, Remote, Stage, Worker};
@@ -43,7 +43,7 @@ struct Row {
     remote: RemoteState,
     local: LocalState,
     job: Job,
-    thumb: Option<egui::TextureHandle>,
+    logo: Option<egui::TextureHandle>,
     confirm_uninstall: Option<Instant>,
     settings_open: bool,
     /// Réglages modifiés dans le hub, pas encore écrits (`Some(due)`) ou en cours
@@ -58,10 +58,21 @@ impl Row {
             remote: RemoteState::Loading,
             local: LocalState::default(),
             job: Job::Idle,
-            thumb: None,
+            logo: None,
             confirm_uninstall: None,
             settings_open: false,
             draft: None,
+        }
+    }
+
+    fn set_logo(&mut self, ctx: &egui::Context, image: egui::ColorImage) {
+        let options = egui::TextureOptions::LINEAR;
+        match &mut self.logo {
+            Some(texture) => texture.set(image, options),
+            None => {
+                let name = format!("logo-{}", self.manifest.id);
+                self.logo = Some(ctx.load_texture(name, image, options));
+            }
         }
     }
 
@@ -131,7 +142,16 @@ pub struct HubApp {
 impl HubApp {
     pub fn new(ctx: &egui::Context, config: Config) -> Self {
         Self {
-            rows: KNOWN.iter().map(Row::new).collect(),
+            rows: KNOWN
+                .iter()
+                .map(|known| {
+                    let mut row = Row::new(known);
+                    if let Some(image) = logos::embedded(&row.manifest.id) {
+                        row.set_logo(ctx, image);
+                    }
+                    row
+                })
+                .collect(),
             worker: Worker::spawn(ctx.clone()),
             config,
             pending_remotes: KNOWN.len(),
@@ -169,14 +189,7 @@ impl HubApp {
                     Err(error) => RemoteState::Failed(error),
                 };
             }
-            Msg::Screenshot(index, image) => {
-                let name = format!("capture-{}", self.rows[index].manifest.id);
-                let options = egui::TextureOptions::LINEAR;
-                match &mut self.rows[index].thumb {
-                    Some(texture) => texture.set(image, options),
-                    None => self.rows[index].thumb = Some(ctx.load_texture(name, image, options)),
-                }
-            }
+            Msg::Logo(index, image) => self.rows[index].set_logo(ctx, image),
             Msg::Local(states) => {
                 for (row, state) in self.rows.iter_mut().zip(states) {
                     row.local = state;
@@ -420,37 +433,19 @@ impl HubApp {
         let top = pen.y;
         let theme = pen.theme;
 
-        // Capture à gauche, proportions d'origine, hauteur bornée.
-        let thumb_w = style::THUMB_WIDTH;
-        let thumb_h = self.rows[index]
-            .thumb
-            .as_ref()
-            .map(|t| {
-                let [w, h] = t.resolution();
-                thumb_w * h as f32 / w.max(1) as f32
-            })
-            .unwrap_or(thumb_w * 0.75)
-            .clamp(48.0, 120.0);
-        let thumb_rect = Rect::from_min_size(Pos2::new(pen.left, top), Vec2::new(thumb_w, thumb_h));
-        let corner = CornerRadius::same(style::THUMB_RADIUS as u8);
-        match &self.rows[index].thumb {
-            Some(texture) => {
-                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                pen.painter.add(
-                    RectShape::filled(thumb_rect, corner, Color32::WHITE)
-                        .with_texture(texture.id(), uv),
-                );
-            }
-            None => {
-                pen.painter
-                    .rect_filled(thumb_rect, corner, theme.cell_empty());
-            }
+        // Logo à gauche, sans tuile : la silhouette libre est la convention Windows.
+        let logo_rect =
+            Rect::from_min_size(Pos2::new(pen.left, top), Vec2::splat(style::LOGO_SIZE));
+        if let Some(texture) = &self.rows[index].logo {
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            pen.painter
+                .image(texture.id(), logo_rect, uv, Color32::WHITE);
         }
 
         // Colonne de droite.
         let mut col = Pen {
             painter: pen.painter,
-            left: thumb_rect.right() + 16.0,
+            left: logo_rect.right() + 18.0,
             right: pen.right,
             y: top - 2.0,
             theme,
@@ -542,7 +537,7 @@ impl HubApp {
         if installed && self.rows[index].settings_open {
             self.settings_panel(ui, &mut col, index);
         }
-        pen.y = col.y.max(thumb_rect.bottom());
+        pen.y = col.y.max(logo_rect.bottom());
     }
 
     /// Réglages d'un seul widget : rendu, couleur, puis ses interrupteurs à lui.

@@ -47,7 +47,8 @@ pub enum Stage {
 pub enum Msg {
     Manifest(usize, Manifest),
     Remote(usize, Result<Remote, String>),
-    Screenshot(usize, ColorImage),
+    /// Logo publié avec la release, à la place de celui intégré au hub.
+    Logo(usize, ColorImage),
     Local(Vec<LocalState>),
     Stage(usize, Stage),
     Done(usize, Result<(), String>),
@@ -194,14 +195,11 @@ impl Runner {
                 Remote { release, installer }
             });
             if let Ok(remote) = &remote
-                && let Some(path) = &self.manifests[index].screenshot
+                && let Some(path) = &self.manifests[index].logo
             {
-                match self
-                    .github
-                    .screenshot(known.repo, &remote.release.tag, path)
-                {
-                    Ok(image) => self.post(Msg::Screenshot(index, image)),
-                    Err(error) => journal::error("capture non chargée", error),
+                match self.github.logo(known.repo, &remote.release.tag, path) {
+                    Ok(image) => self.post(Msg::Logo(index, image)),
+                    Err(error) => journal::error("logo non chargé, logo intégré gardé", error),
                 }
             }
             self.remotes[index] = remote.as_ref().ok().cloned();

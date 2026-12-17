@@ -24,8 +24,9 @@ pub struct Manifest {
     pub config_dir: String,
     /// Nom de l'asset installeur, `{version}` remplacé par la version du tag.
     pub installer: String,
-    /// Chemin de la capture dans le dépôt, lu au tag de la release.
-    pub screenshot: Option<String>,
+    /// Logo PNG carré, fond transparent, chemin dans le dépôt lu au tag de la release.
+    /// Sans lui, le hub montre le logo qu'il embarque pour les widgets connus.
+    pub logo: Option<String>,
     /// Réglages propres au widget, en plus du rendu (`look`, `theme`) que tous partagent.
     #[serde(default)]
     pub settings: Vec<Setting>,
@@ -115,10 +116,10 @@ impl Manifest {
                 return Err(refuse("settings.label", &setting.label));
             }
         }
-        if let Some(path) = &self.screenshot
-            && !is_repo_path(path)
+        if let Some(path) = &self.logo
+            && (!is_repo_path(path) || !path.ends_with(".png"))
         {
-            return Err(refuse("screenshot", path));
+            return Err(refuse("logo", path));
         }
         Ok(self)
     }
@@ -204,7 +205,7 @@ mod tests {
         "run_value": "claude-usage",
         "config_dir": "claude-usage",
         "installer": "Claude-Usage-Setup-{version}.exe",
-        "screenshot": "docs/styles.png"
+        "logo": "assets/logo.png"
     }"#;
 
     fn with(field: &str, value: &str) -> String {
@@ -231,8 +232,9 @@ mod tests {
             ("config_dir", ".."),
             ("config_dir", r"claude-usage\..\Microsoft"),
             ("installer", "Setup.exe /SP- & calc.exe"),
-            ("screenshot", "../secret.png"),
-            ("screenshot", "/etc/passwd"),
+            ("logo", "../secret.png"),
+            ("logo", "/etc/passwd"),
+            ("logo", "assets/logo.exe"),
         ] {
             let error = Manifest::parse(&with(field, value)).unwrap_err();
             assert!(
@@ -281,9 +283,9 @@ mod tests {
     }
 
     #[test]
-    fn missing_screenshot_is_allowed() {
+    fn missing_logo_is_allowed() {
         let mut json: serde_json::Value = serde_json::from_str(CLAUDE_USAGE).unwrap();
-        json.as_object_mut().unwrap().remove("screenshot");
-        assert_eq!(Manifest::parse(&json.to_string()).unwrap().screenshot, None);
+        json.as_object_mut().unwrap().remove("logo");
+        assert_eq!(Manifest::parse(&json.to_string()).unwrap().logo, None);
     }
 }

@@ -10,7 +10,7 @@ Chaque widget reste installable seul avec son `Setup.exe` : le hub ne fait que p
 
 | Ligne d'un widget | D'où ça vient |
 |---|---|
-| Capture | `docs/styles.png` du dépôt, lue au tag de la dernière release |
+| Logo | `logo` du `widget.json` (PNG carré, lu au tag de la release) ; sinon le logo intégré au hub |
 | Version installée | `DisplayVersion` sous `HKCU\…\Uninstall\{AppId}_is1`, écrit par Inno Setup |
 | Dernière version | `releases/latest` de l'API GitHub, au lancement et sur **Actualiser** |
 | Lancé ou non | liste des processus, relue toutes les 4 s |
@@ -39,7 +39,7 @@ Chaque release d'un widget joint un `widget.json` à côté de son installeur :
   "run_value": "claude-usage",
   "config_dir": "claude-usage",
   "installer": "Claude-Usage-Setup-{version}.exe",
-  "screenshot": "docs/styles.png",
+  "logo": "assets/logo.png",
   "settings": [
     { "key": "locked", "label": "Position verrouillée", "default": false },
     { "key": "sections.today", "label": "Tokens du jour", "default": true }

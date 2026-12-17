@@ -15,12 +15,10 @@ pub const CELL: f32 = 10.0;
 pub const CELL_GAP: f32 = 3.0;
 pub const CELL_RADIUS: f32 = 3.0;
 
-/// Capture d'un widget dans sa ligne.
-pub const THUMB_WIDTH: f32 = 112.0;
-pub const THUMB_RADIUS: f32 = 12.0;
-/// Les captures sont réduites dans le worker à cette largeur en pixels (2× pour les écrans
-/// à 200 %), pour ne pas garder en mémoire des PNG de 1 500 px.
-pub const THUMB_PIXELS: u32 = 224;
+/// Logo d'un widget dans sa ligne, en points.
+pub const LOGO_SIZE: f32 = 56.0;
+/// Les logos sont réduits à ce côté en pixels (2× pour les écrans à 200 %).
+pub const LOGO_PIXELS: u32 = 112;
 
 /// Liseré des pastilles et interrupteurs.
 pub const RIM: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
