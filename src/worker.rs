@@ -194,10 +194,10 @@ impl Runner {
                 }
                 Remote { release, installer }
             });
-            if let Ok(remote) = &remote
+            if remote.is_ok()
                 && let Some(path) = &self.manifests[index].logo
             {
-                match self.github.logo(known.repo, &remote.release.tag, path) {
+                match self.github.logo(known.repo, path) {
                     Ok(image) => self.post(Msg::Logo(index, image)),
                     Err(error) => journal::error("logo non chargé, logo intégré gardé", error),
                 }

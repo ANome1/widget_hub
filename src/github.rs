@@ -69,9 +69,9 @@ impl GitHub {
         Ok(manifest)
     }
 
-    /// Logo lu au tag de la release.
-    pub fn logo(&self, repo: &str, tag: &str, path: &str) -> Result<ColorImage, String> {
-        let url = format!("{RAW}/{OWNER}/{repo}/{tag}/{path}");
+    /// Logo lu sur la branche par défaut : un nouveau logo s'affiche sans attendre de release.
+    pub fn logo(&self, repo: &str, path: &str) -> Result<ColorImage, String> {
+        let url = format!("{RAW}/{OWNER}/{repo}/HEAD/{path}");
         let bytes = self.get_bytes(&url, MAX_LOGO)?;
         logos::decode(&bytes).map_err(|error| format!("logo {path} illisible : {error}"))
     }

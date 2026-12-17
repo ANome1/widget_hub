@@ -24,6 +24,7 @@ pub const KNOWN: [Known; 2] = [
             "run_value": "contrib-widget",
             "config_dir": "contrib-widget",
             "installer": "Contributions-Setup-{version}.exe",
+            "logo": "assets/logo.png",
             "settings": [
                 { "key": "locked", "label": "Position verrouillée", "default": false }
             ]
@@ -41,6 +42,7 @@ pub const KNOWN: [Known; 2] = [
             "run_value": "claude-usage",
             "config_dir": "claude-usage",
             "installer": "Claude-Usage-Setup-{version}.exe",
+            "logo": "assets/logo.png",
             "settings": [
                 { "key": "locked", "label": "Position verrouillée", "default": false },
                 { "key": "sections.limits", "label": "Limites 5 h et semaine", "default": true },
