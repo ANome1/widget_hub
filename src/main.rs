@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
 }
 
 /// Icône de la barre de titre et de la barre des tâches : la même que celle de l'exe,
-/// redessinée à 32 px depuis `assets/icon.png`.
+/// logo H3 réduit à 64 px depuis `assets/icon.png`.
 fn icon() -> egui::IconData {
     let image = image::load_from_memory_with_format(
         include_bytes!("../assets/icon.png"),
