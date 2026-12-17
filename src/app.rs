@@ -3,27 +3,26 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, TextFormat, Vec2, ViewportCommand, WidgetInfo,
+    Stroke, StrokeKind, TextFormat, Vec2, WidgetInfo,
     epaint::RectShape,
     text::{LayoutJob, TextWrapping},
 };
 use hub_core::catalog::{KNOWN, Known};
 use hub_core::manifest::Manifest;
 use hub_core::version::{self, Offer};
+use serde_json::Value;
 
-use crate::backdrop::Backdrop;
-use crate::borderless;
 use crate::config::Config;
 use crate::fonts;
 use crate::journal;
-use crate::local::LocalState;
-use crate::render;
+use crate::local::{LocalState, WidgetSettings};
 use crate::style::{self, Look, Theme};
+use crate::titlebar;
 use crate::worker::{Msg, Order, Remote, Stage, Worker};
 
-/// Délai entre le dernier clic sur une pastille et l'écriture chez les widgets : parcourir
-/// les six thèmes ne relance pas les widgets six fois.
-const APPEARANCE_DELAY: Duration = Duration::from_millis(1200);
+/// Délai entre le dernier clic sur un réglage et l'écriture chez le widget : parcourir
+/// les six thèmes ne relance pas le widget six fois.
+const SETTINGS_DELAY: Duration = Duration::from_millis(1200);
 /// « Désinstaller » demande un second clic dans ce délai.
 const CONFIRM_WINDOW: Duration = Duration::from_secs(4);
 
@@ -46,6 +45,10 @@ struct Row {
     job: Job,
     thumb: Option<egui::TextureHandle>,
     confirm_uninstall: Option<Instant>,
+    settings_open: bool,
+    /// Réglages modifiés dans le hub, pas encore écrits (`Some(due)`) ou en cours
+    /// d'écriture (`None`). Affichés à la place de ceux lus sur le disque.
+    draft: Option<(WidgetSettings, Option<Instant>)>,
 }
 
 impl Row {
@@ -57,7 +60,42 @@ impl Row {
             job: Job::Idle,
             thumb: None,
             confirm_uninstall: None,
+            settings_open: false,
+            draft: None,
         }
+    }
+
+    fn settings(&self) -> Option<&WidgetSettings> {
+        self.draft
+            .as_ref()
+            .map(|(draft, _)| draft)
+            .or(self.local.settings.as_ref())
+    }
+
+    /// Clés qui diffèrent entre ce qui est sur le disque et le brouillon.
+    fn changes(&self) -> Vec<(String, Value)> {
+        let (Some((draft, _)), Some(saved)) = (&self.draft, &self.local.settings) else {
+            return Vec::new();
+        };
+        let mut changes = Vec::new();
+        if draft.look != saved.look {
+            changes.push(("look".to_owned(), Value::from(draft.look.key())));
+        }
+        if draft.theme != saved.theme {
+            changes.push(("theme".to_owned(), Value::from(draft.theme.key())));
+        }
+        for ((setting, new), old) in self
+            .manifest
+            .settings
+            .iter()
+            .zip(&draft.toggles)
+            .zip(&saved.toggles)
+        {
+            if new != old {
+                changes.push((setting.key.clone(), Value::from(*new)));
+            }
+        }
+        changes
     }
 
     fn offer(&self) -> Offer {
@@ -84,54 +122,10 @@ pub struct HubApp {
     pending_remotes: usize,
     appearance_due: Option<Instant>,
     appearance_note: AppearanceNote,
-    restyle: bool,
+    /// Barre de titre à recolorer (premier affichage, changement de thème).
+    recolor_titlebar: bool,
     content_height: f32,
-    backdrop: Backdrop,
-    skin: Skin,
     worker_lost: bool,
-}
-
-/// Fond du panneau déjà peint, refait quand la taille, le thème ou le fond capturé
-/// changent.
-#[derive(Default)]
-struct Skin {
-    texture: Option<egui::TextureHandle>,
-    backdrop: Option<egui::ColorImage>,
-    painted: Option<(Vec2, f32, Theme)>,
-}
-
-impl Skin {
-    fn set_backdrop(&mut self, image: Option<egui::ColorImage>) {
-        self.backdrop = image;
-        self.painted = None;
-    }
-
-    fn texture(&mut self, ctx: &egui::Context, panel: Rect, theme: Theme) -> egui::TextureId {
-        let ppp = ctx.pixels_per_point();
-        let key = (panel.size(), ppp, theme);
-        if self.painted != Some(key) || self.texture.is_none() {
-            let size = (panel.size() * ppp).round();
-            let radius = style::PANEL_RADIUS.min(panel.height() / 2.0);
-            let image = render::panel_image(
-                [size.x.max(1.0) as usize, size.y.max(1.0) as usize],
-                ppp,
-                radius,
-                theme,
-                self.backdrop.as_ref(),
-            );
-            match &mut self.texture {
-                Some(texture) => texture.set(image, egui::TextureOptions::NEAREST),
-                None => {
-                    self.texture =
-                        Some(ctx.load_texture("panneau", image, egui::TextureOptions::NEAREST))
-                }
-            }
-            self.painted = Some(key);
-        }
-        self.texture
-            .as_ref()
-            .map_or(egui::TextureId::default(), |t| t.id())
-    }
 }
 
 impl HubApp {
@@ -143,10 +137,8 @@ impl HubApp {
             pending_remotes: KNOWN.len(),
             appearance_due: None,
             appearance_note: AppearanceNote::Applied,
-            restyle: true,
-            content_height: style::MIN_HEIGHT,
-            backdrop: Backdrop::new(),
-            skin: Skin::default(),
+            recolor_titlebar: true,
+            content_height: 0.0,
             worker_lost: false,
         }
     }
@@ -192,6 +184,14 @@ impl HubApp {
             }
             Msg::Stage(index, stage) => self.rows[index].job = Job::Busy(stage),
             Msg::Done(index, result) => {
+                let row = &mut self.rows[index];
+                // Le brouillon envoyé devient l'état connu ; un brouillon encore en attente
+                // (modifié pendant l'écriture) reste pour le prochain envoi.
+                if let Some((draft, _)) = row.draft.take_if(|(_, due)| due.is_none())
+                    && result.is_ok()
+                {
+                    row.local.settings = Some(draft);
+                }
                 self.rows[index].job = match result {
                     Ok(()) => Job::Idle,
                     Err(error) => {
@@ -227,17 +227,13 @@ impl HubApp {
         if (look, theme) == (self.config.look, self.config.theme) {
             return;
         }
-        if look != self.config.look {
-            self.restyle = true;
-            if look == Look::Classic {
-                self.backdrop.stop();
-                self.skin.set_backdrop(None);
-            }
+        if theme != self.config.theme {
+            self.recolor_titlebar = true;
         }
         self.config.look = look;
         self.config.theme = theme;
         self.save_config();
-        self.appearance_due = Some(Instant::now() + APPEARANCE_DELAY);
+        self.appearance_due = Some(Instant::now() + SETTINGS_DELAY);
         self.appearance_note = AppearanceNote::Pending;
     }
 
@@ -253,6 +249,43 @@ impl HubApp {
         } else {
             ctx.request_repaint_after(due - now);
         }
+    }
+
+    fn flush_drafts(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        for index in 0..self.rows.len() {
+            let row = &mut self.rows[index];
+            let Some((_, Some(due))) = &row.draft else {
+                continue;
+            };
+            if now < *due {
+                ctx.request_repaint_after(*due - now);
+                continue;
+            }
+            if matches!(row.job, Job::Busy(_)) {
+                ctx.request_repaint_after(Duration::from_millis(300));
+                continue;
+            }
+            let changes = row.changes();
+            if changes.is_empty() {
+                row.draft = None;
+                continue;
+            }
+            if let Some((_, due)) = &mut row.draft {
+                *due = None;
+            }
+            row.job = Job::Busy(Stage::Working);
+            self.worker.send(Order::Configure(index, changes));
+        }
+    }
+
+    fn edit_settings(&mut self, index: usize, edit: impl FnOnce(&mut WidgetSettings)) {
+        let row = &mut self.rows[index];
+        let Some(mut settings) = row.settings().cloned() else {
+            return;
+        };
+        edit(&mut settings);
+        row.draft = Some((settings, Some(Instant::now() + SETTINGS_DELAY)));
     }
 
     fn remember_position(&mut self, ctx: &egui::Context) {
@@ -281,6 +314,7 @@ impl eframe::App for HubApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
         self.flush_appearance(ctx);
+        self.flush_drafts(ctx);
         // Le bouton « Désinstaller » repasse seul à l'état normal.
         let now = Instant::now();
         for row in &mut self.rows {
@@ -296,60 +330,46 @@ impl eframe::App for HubApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if std::mem::take(&mut self.restyle) {
-            borderless::apply(frame, self.config.look == Look::Glass);
+        let theme = self.config.theme;
+        if std::mem::take(&mut self.recolor_titlebar) {
+            titlebar::paint(frame, theme.window());
         }
         self.remember_position(ui.ctx());
+        ui.painter()
+            .rect_filled(ui.max_rect(), CornerRadius::ZERO, theme.window());
 
-        let panel = ui.max_rect();
-        let painter = ui.painter().clone();
-        let panel_resp = ui.allocate_rect(panel, Sense::click_and_drag());
-        if panel_resp.drag_started_by(egui::PointerButton::Primary) {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let area = ui.max_rect();
+                let painter = ui.painter().clone();
+                let mut pen = Pen {
+                    painter: &painter,
+                    left: area.left() + style::PADDING.x,
+                    right: area.right() - style::PADDING.x,
+                    y: area.top() + style::PADDING.y,
+                    theme,
+                };
+                self.header(ui, &mut pen);
+                for index in 0..self.rows.len() {
+                    pen.rule();
+                    self.row(ui, &mut pen, index);
+                }
+                pen.rule();
+                self.footer(ui, &mut pen);
 
-        if self.config.look == Look::Glass
-            && let Some(image) = self.backdrop.update(ui.ctx(), frame)
-        {
-            self.skin.set_backdrop(Some(image));
-        }
-        let texture = self.skin.texture(ui.ctx(), panel, self.config.theme);
-        render::panel(&painter, panel, texture);
-
-        let mut pen = Pen {
-            painter: &painter,
-            left: panel.left() + style::PADDING.x,
-            right: panel.right() - style::PADDING.x,
-            y: panel.top() + style::PADDING.y,
-            theme: self.config.theme,
-        };
-        self.header(ui, &mut pen);
-        for index in 0..self.rows.len() {
-            pen.rule();
-            self.row(ui, &mut pen, index);
-        }
-        pen.rule();
-        self.footer(ui, &mut pen);
-
-        let measured = pen.y - panel.top() + style::PADDING.y;
-        if (measured - self.content_height).abs() > 0.5 {
-            self.content_height = measured;
-            ui.ctx().request_repaint();
-        }
-        let wanted = Vec2::new(
-            style::WIDTH,
-            self.content_height
-                .clamp(style::MIN_HEIGHT, style::MAX_HEIGHT),
-        )
-        .round();
-        if (wanted - panel.size()).length() > 1.0 {
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::InnerSize(wanted));
-        }
-    }
-
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4]
+                // Le contenu est peint à la main : on réserve sa hauteur pour que la barre
+                // de défilement sache jusqu'où aller.
+                let height = pen.y - area.top() + style::PADDING.y;
+                if (height - self.content_height).abs() > 0.5 {
+                    self.content_height = height;
+                    ui.ctx().request_repaint();
+                }
+                ui.allocate_rect(
+                    Rect::from_min_size(area.min, Vec2::new(area.width(), height)),
+                    Sense::hover(),
+                );
+            });
     }
 }
 
@@ -360,27 +380,13 @@ impl HubApp {
         let top = pen.y;
         pen.label("Widgets");
 
-        let size = Vec2::splat(22.0);
-        let close = Rect::from_min_size(Pos2::new(pen.right - size.x, top - 4.0), size);
-        if glyph_button(ui, pen, close, "×", "Fermer le hub").clicked() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-        }
-        let minimize = close.translate(Vec2::new(-size.x - 4.0, 0.0));
-        if glyph_button(ui, pen, minimize, "–", "Réduire").clicked() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
-        }
         let refreshing = self.pending_remotes > 0;
         let label = if refreshing {
             "Lecture de GitHub…"
         } else {
             "Actualiser"
         };
-        let refresh = pen.text_button(
-            ui,
-            Pos2::new(minimize.left() - 10.0, minimize.center().y),
-            label,
-            !refreshing,
-        );
+        let refresh = pen.text_button(ui, Pos2::new(pen.right, top + 6.0), label, !refreshing);
         if refresh.clicked() {
             self.refresh();
         }
@@ -494,8 +500,17 @@ impl HubApp {
                 ("Lancer", Order::Launch(index))
             };
             let r = col.pill(ui, Pos2::new(x, line_y), label, Pill::Secondary, !busy);
+            x = r.rect.right() + 8.0;
             if r.clicked() {
                 clicked = Some(order);
+            }
+            let open = self.rows[index].settings_open;
+            let kind = if open { Pill::Selected } else { Pill::Quiet };
+            if col
+                .pill(ui, Pos2::new(x, line_y), "Réglages", kind, true)
+                .clicked()
+            {
+                self.rows[index].settings_open = !open;
             }
             let (label, kind) = if confirming {
                 ("Confirmer", Pill::Danger)
@@ -524,65 +539,66 @@ impl HubApp {
         if let Some(order) = clicked {
             self.order(index, order);
         }
+        if installed && self.rows[index].settings_open {
+            self.settings_panel(ui, &mut col, index);
+        }
         pen.y = col.y.max(thumb_rect.bottom());
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui, pen: &mut Pen) {
-        pen.label("Apparence");
-        let mut look = self.config.look;
-        let mut theme = self.config.theme;
-
-        let mut x = pen.left;
-        for option in Look::ALL {
-            let kind = if option == look {
-                Pill::Selected
-            } else {
-                Pill::Quiet
-            };
-            let r = pen.pill(ui, Pos2::new(x, pen.y), option.label(), kind, true);
-            x = r.rect.right() + 6.0;
-            if r.clicked() {
-                look = option;
-            }
-        }
-
-        // Pastilles alignées à droite, sur la même ligne que le choix du rendu.
-        let radius = 9.0;
-        let step = 2.0 * radius + 10.0;
-        let center_y = pen.y + Pen::PILL_HEIGHT / 2.0;
-        let first_x = pen.right - radius - step * (Theme::ALL.len() - 1) as f32;
-        for (i, option) in Theme::ALL.into_iter().enumerate() {
-            let center = Pos2::new(first_x + step * i as f32, center_y);
-            let hit = Rect::from_center_size(center, Vec2::splat(step));
-            let r = ui
-                .interact(hit, ui.scope_id().with(("theme", i)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(option.label());
-            r.widget_info(|| {
-                WidgetInfo::selected(Role::RadioButton, true, option == theme, option.label())
+    /// Réglages d'un seul widget : rendu, couleur, puis ses interrupteurs à lui.
+    fn settings_panel(&mut self, ui: &mut egui::Ui, col: &mut Pen, index: usize) {
+        let Some(settings) = self.rows[index].settings().cloned() else {
+            return;
+        };
+        col.y += 6.0;
+        let salt = self.rows[index].manifest.id.clone();
+        let (look, theme) = look_and_theme(ui, col, &salt, settings.look, settings.theme, false);
+        if (look, theme) != (settings.look, settings.theme) {
+            self.edit_settings(index, |s| {
+                s.look = look;
+                s.theme = theme;
             });
-            pen.painter.circle_filled(center, radius, option.swatch());
-            pen.painter
-                .circle_stroke(center, radius, Stroke::new(1.0, style::RIM));
-            if option == theme {
-                pen.painter
-                    .circle_stroke(center, radius + 3.5, Stroke::new(1.5, style::TEXT));
-            } else if r.hovered() || r.has_focus() {
-                pen.painter
-                    .circle_stroke(center, radius + 3.5, Stroke::new(1.0, style::TEXT_DIM));
-            }
-            if r.clicked() {
-                theme = option;
+        }
+        let labels: Vec<String> = self.rows[index]
+            .manifest
+            .settings
+            .iter()
+            .map(|s| s.label.clone())
+            .collect();
+        for (i, label) in labels.iter().enumerate() {
+            let on = settings.toggles.get(i).copied().unwrap_or(false);
+            if col.switch(ui, label, on, true).clicked() {
+                self.edit_settings(index, |s| {
+                    if let Some(toggle) = s.toggles.get_mut(i) {
+                        *toggle = !on;
+                    }
+                });
             }
         }
-        pen.y += Pen::PILL_HEIGHT + 10.0;
+        if self.rows[index].draft.is_some() {
+            col.wrapped(
+                "Enregistré dans un instant, le widget sera relancé s'il tourne",
+                style::SMALL_SIZE,
+                style::TEXT_DIM,
+                2,
+            );
+        }
+    }
 
+    fn footer(&mut self, ui: &mut egui::Ui, pen: &mut Pen) {
+        pen.label("Même rendu pour tous les widgets");
+
+        let (look, theme) =
+            look_and_theme(ui, pen, "tous", self.config.look, self.config.theme, true);
         let (note, color) = match &self.appearance_note {
             AppearanceNote::Applied => (
-                "Le hub et les widgets installés partagent ce rendu".to_owned(),
+                "Écrit chez chaque widget installé, qui est relancé s'il tourne".to_owned(),
                 style::TEXT_DIM,
             ),
-            AppearanceNote::Pending => ("Application aux widgets…".to_owned(), style::TEXT_DIM),
+            AppearanceNote::Pending => (
+                "Application aux widgets dans un instant…".to_owned(),
+                style::TEXT_DIM,
+            ),
             AppearanceNote::Failed(names) => (
                 format!("Pas appliqué à {} : voir hub.log", names.join(", ")),
                 style::ALERT,
@@ -593,6 +609,72 @@ impl HubApp {
 
         self.set_appearance(look, theme);
     }
+}
+
+/// Rendu (classique ou verre liquide) puis les six couleurs. `one_line` : pastilles à
+/// droite des boutons ; sinon sur la ligne suivante, pour une colonne étroite.
+fn look_and_theme(
+    ui: &mut egui::Ui,
+    pen: &mut Pen,
+    salt: &str,
+    mut look: Look,
+    mut theme: Theme,
+    one_line: bool,
+) -> (Look, Theme) {
+    let mut x = pen.left;
+    for option in Look::ALL {
+        let kind = if option == look {
+            Pill::Selected
+        } else {
+            Pill::Quiet
+        };
+        let r = pen.pill(ui, Pos2::new(x, pen.y), option.label(), kind, true);
+        x = r.rect.right() + 6.0;
+        if r.clicked() {
+            look = option;
+        }
+    }
+    let radius = 9.0;
+    let step = 2.0 * radius + 10.0;
+    let (first_x, center_y) = if one_line {
+        (
+            pen.right - radius - step * (Theme::ALL.len() - 1) as f32,
+            pen.y + Pen::PILL_HEIGHT / 2.0,
+        )
+    } else {
+        pen.y += Pen::PILL_HEIGHT + 8.0;
+        (pen.left + radius + 4.0, pen.y + radius + 4.0)
+    };
+    for (i, option) in Theme::ALL.into_iter().enumerate() {
+        let center = Pos2::new(first_x + step * i as f32, center_y);
+        let hit = Rect::from_center_size(center, Vec2::splat(step));
+        let r = ui
+            .interact(hit, ui.scope_id().with(("theme", salt, i)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(option.label());
+        r.widget_info(|| {
+            WidgetInfo::selected(Role::RadioButton, true, option == theme, option.label())
+        });
+        pen.painter.circle_filled(center, radius, option.swatch());
+        pen.painter
+            .circle_stroke(center, radius, Stroke::new(1.0, style::RIM));
+        if option == theme {
+            pen.painter
+                .circle_stroke(center, radius + 3.5, Stroke::new(1.5, style::TEXT));
+        } else if r.hovered() || r.has_focus() {
+            pen.painter
+                .circle_stroke(center, radius + 3.5, Stroke::new(1.0, style::TEXT_DIM));
+        }
+        if r.clicked() {
+            theme = option;
+        }
+    }
+    pen.y = if one_line {
+        pen.y + Pen::PILL_HEIGHT + 10.0
+    } else {
+        center_y + radius + 12.0
+    };
+    (look, theme)
 }
 
 fn status_line(
@@ -965,25 +1047,4 @@ impl Pen<'_> {
         self.y += track.y + 4.0;
         response
     }
-}
-
-fn glyph_button(ui: &mut egui::Ui, pen: &Pen, rect: Rect, glyph: &str, name: &str) -> Response {
-    let response = ui
-        .interact(rect, ui.scope_id().with(("glyphe", name)), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(name);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-    let hot = response.hovered() || response.has_focus();
-    if hot {
-        pen.painter
-            .circle_filled(rect.center(), rect.width() / 2.0, pen.theme.cell_empty());
-    }
-    pen.painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        glyph,
-        FontId::proportional(16.0),
-        if hot { style::TEXT } else { style::TEXT_DIM },
-    );
-    response
 }

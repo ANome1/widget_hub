@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use hub_core::appearance;
 use hub_core::manifest::Manifest;
 use hub_core::version::Version;
+use hub_core::widget_config;
+use serde_json::Value;
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -47,6 +48,7 @@ pub struct LocalState {
     pub installed: Option<Installed>,
     pub running: bool,
     pub autostart: bool,
+    pub settings: Option<WidgetSettings>,
 }
 
 /// Une seule photo des processus pour tous les widgets.
@@ -58,6 +60,7 @@ pub fn read(manifests: &[Manifest]) -> Vec<LocalState> {
             installed: installed(manifest),
             running: running.contains(&manifest.exe.to_ascii_lowercase()),
             autostart: autostart(manifest),
+            settings: Some(read_settings(manifest)),
         })
         .collect()
 }
@@ -244,19 +247,69 @@ fn run_silent<const N: usize>(exe: &Path, args: [&str; N]) -> Result<(), String>
     }
 }
 
-/// Écrit `look` et `theme` dans `%APPDATA%\<config_dir>\config.json`.
-pub fn write_appearance(manifest: &Manifest, look: Look, theme: Theme) -> Result<(), String> {
-    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA absent")?;
-    let dir = PathBuf::from(appdata).join(&manifest.config_dir);
-    let path = dir.join("config.json");
+/// Ce que le hub montre des réglages d'un widget, lu dans son `config.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetSettings {
+    pub look: Look,
+    pub theme: Theme,
+    /// Dans l'ordre de `manifest.settings`.
+    pub toggles: Vec<bool>,
+}
+
+impl WidgetSettings {
+    fn from_config(manifest: &Manifest, config: &Value) -> Self {
+        let read = |key: &str| widget_config::get(config, key).cloned();
+        Self {
+            look: read("look")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            theme: read("theme")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            toggles: manifest
+                .settings
+                .iter()
+                .map(|setting| {
+                    read(&setting.key)
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(setting.default)
+                })
+                .collect(),
+        }
+    }
+}
+
+fn config_path(manifest: &Manifest) -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(
+        PathBuf::from(appdata)
+            .join(&manifest.config_dir)
+            .join("config.json"),
+    )
+}
+
+/// Réglages actuels ; ceux par défaut si le widget n'a pas encore écrit sa config.
+pub fn read_settings(manifest: &Manifest) -> WidgetSettings {
+    let config = config_path(manifest)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null);
+    WidgetSettings::from_config(manifest, &config)
+}
+
+/// Écrit les clés données dans la config du widget, sans toucher au reste.
+pub fn write_settings(manifest: &Manifest, updates: &[(String, Value)]) -> Result<(), String> {
+    let path = config_path(manifest).ok_or("APPDATA absent")?;
     let existing = match fs::read_to_string(&path) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("{} : {error}", path.display())),
     };
-    let merged = appearance::merge(existing.as_deref(), look.key(), theme.key())
+    let merged = widget_config::merge(existing.as_deref(), updates)
         .map_err(|error| format!("{} : {error}", manifest.name))?;
-    fs::create_dir_all(&dir).map_err(|error| format!("{} : {error}", dir.display()))?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|error| format!("{} : {error}", dir.display()))?;
+    }
     let staging = path.with_extension("json.tmp");
     fs::write(&staging, merged)
         .and_then(|()| fs::rename(&staging, &path))

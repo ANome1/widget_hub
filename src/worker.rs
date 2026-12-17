@@ -8,6 +8,7 @@ use eframe::egui::{self, ColorImage};
 use hub_core::catalog::{KNOWN, Known};
 use hub_core::manifest::Manifest;
 use hub_core::release::{Asset, Release};
+use serde_json::Value;
 
 use crate::github::GitHub;
 use crate::journal;
@@ -26,6 +27,8 @@ pub enum Order {
     Stop(usize),
     Autostart(usize, bool),
     Appearance(Look, Theme),
+    /// Réglages d'un seul widget : clés pointées de sa config et nouvelles valeurs.
+    Configure(usize, Vec<(String, Value)>),
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +159,18 @@ impl Runner {
                 self.post(Msg::Done(index, result));
             }
             Order::Appearance(look, theme) => self.appearance(look, theme),
+            Order::Configure(index, updates) => {
+                self.post(Msg::Stage(index, Stage::Working));
+                let manifest = &self.manifests[index];
+                let state = local::read(std::slice::from_ref(manifest))
+                    .pop()
+                    .unwrap_or_default();
+                let result = match &state.installed {
+                    Some(installed) => apply_settings(manifest, &state, installed, &updates),
+                    None => Err(format!("{} n'est pas installé", manifest.name)),
+                };
+                self.post(Msg::Done(index, result));
+            }
         }
     }
 
@@ -275,13 +290,8 @@ impl Runner {
             let Some(installed) = &state.installed else {
                 continue;
             };
-            let applied = local::write_appearance(manifest, look, theme).and_then(|()| {
-                if state.running {
-                    local::stop(manifest)?;
-                    local::launch(&installed.exe(manifest))?;
-                }
-                Ok(())
-            });
+            let updates = appearance(look, theme);
+            let applied = apply_settings(manifest, state, installed, &updates);
             if let Err(error) = applied {
                 journal::error("thème non appliqué", &error);
                 failed.push(manifest.name.clone());
@@ -289,4 +299,27 @@ impl Runner {
         }
         self.post(Msg::Appearance(failed));
     }
+}
+
+fn appearance(look: Look, theme: Theme) -> Vec<(String, Value)> {
+    vec![
+        ("look".into(), Value::from(look.key())),
+        ("theme".into(), Value::from(theme.key())),
+    ]
+}
+
+/// Écrit les réglages puis relance le widget s'il tourne : il ne relit sa config qu'au
+/// démarrage.
+fn apply_settings(
+    manifest: &Manifest,
+    state: &LocalState,
+    installed: &local::Installed,
+    updates: &[(String, Value)],
+) -> Result<(), String> {
+    local::write_settings(manifest, updates)?;
+    if state.running {
+        local::stop(manifest)?;
+        local::launch(&installed.exe(manifest))?;
+    }
+    Ok(())
 }

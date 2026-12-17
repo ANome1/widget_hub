@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use eframe::egui::Pos2;
 use serde::{Deserialize, Serialize};
 
+use hub_core::catalog::KNOWN;
+
 use crate::journal;
 use crate::style::{Look, Theme};
 
@@ -19,6 +21,8 @@ pub struct Config {
 }
 
 impl Config {
+    /// Au premier lancement, le rendu est repris d'un widget installé : le hub affiche
+    /// ce que les widgets montrent déjà, pas une valeur par défaut.
     pub fn load() -> Self {
         let Some(path) = path() else {
             return Self::default();
@@ -28,13 +32,37 @@ impl Config {
                 journal::error("config illisible, valeurs par défaut", error);
                 Self::default()
             }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::from_widgets(),
             Err(error) => {
                 journal::error("config non lue, valeurs par défaut", error);
                 Self::default()
             }
         };
         config.sanitized()
+    }
+
+    fn from_widgets() -> Self {
+        #[derive(Deserialize)]
+        struct Appearance {
+            look: Look,
+            theme: Theme,
+        }
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        let found = KNOWN.iter().find_map(|known| {
+            let path = appdata
+                .as_ref()?
+                .join(known.manifest().config_dir)
+                .join("config.json");
+            serde_json::from_str::<Appearance>(&fs::read_to_string(path).ok()?).ok()
+        });
+        match found {
+            Some(appearance) => Self {
+                look: appearance.look,
+                theme: appearance.theme,
+                ..Self::default()
+            },
+            None => Self::default(),
+        }
     }
 
     pub fn save(&self) -> io::Result<()> {

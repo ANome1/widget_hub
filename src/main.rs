@@ -4,40 +4,32 @@
 compile_error!("widget-hub est une app Windows ; `cargo test --lib` teste la logique ailleurs.");
 
 mod app;
-mod backdrop;
-mod borderless;
 mod config;
 mod fonts;
 mod github;
 mod journal;
 mod local;
 mod monitors;
-mod render;
 mod single_instance;
 mod style;
+mod titlebar;
 mod worker;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    if let Some(target) = backdrop::helper_target() {
-        backdrop::run_helper(target);
-        return Ok(());
-    }
     let Some(_instance) = single_instance::acquire() else {
         return Ok(());
     };
 
     let config = config::Config::load();
-    let size = egui::vec2(style::WIDTH, 520.0);
+    let size = style::WINDOW_SIZE;
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Widget Hub")
         .with_app_id("widget-hub")
         .with_inner_size(size)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(false)
-        .with_taskbar(true);
+        .with_min_inner_size(style::MIN_WINDOW_SIZE)
+        .with_icon(icon());
     if let Some(position) = config
         .position()
         .filter(|position| monitors::is_visible(*position, size))
@@ -58,4 +50,20 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::HubApp::new(&cc.egui_ctx, config)))
         }),
     )
+}
+
+/// Icône de la barre de titre et de la barre des tâches : la même que celle de l'exe,
+/// redessinée à 32 px depuis `assets/icon.png`.
+fn icon() -> egui::IconData {
+    let image = image::load_from_memory_with_format(
+        include_bytes!("../assets/icon.png"),
+        image::ImageFormat::Png,
+    )
+    .expect("assets/icon.png vérifié à la compilation")
+    .to_rgba8();
+    egui::IconData {
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
+    }
 }

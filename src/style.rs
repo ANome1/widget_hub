@@ -4,11 +4,9 @@
 use egui::{Color32, Vec2};
 use serde::{Deserialize, Serialize};
 
-pub const WIDTH: f32 = 440.0;
-pub const MIN_HEIGHT: f32 = 160.0;
-pub const MAX_HEIGHT: f32 = 1400.0;
+pub const WINDOW_SIZE: Vec2 = Vec2::new(520.0, 640.0);
+pub const MIN_WINDOW_SIZE: Vec2 = Vec2::new(420.0, 320.0);
 
-pub const PANEL_RADIUS: f32 = 30.0;
 pub const PADDING: Vec2 = Vec2::new(24.0, 22.0);
 
 /// Progression d'un téléchargement : 10 cases de 10 %, comme les barres de Claude Usage.
@@ -24,14 +22,13 @@ pub const THUMB_RADIUS: f32 = 12.0;
 /// à 200 %), pour ne pas garder en mémoire des PNG de 1 500 px.
 pub const THUMB_PIXELS: u32 = 224;
 
-/// Reflet du haut et liseré du verre liquide, repris des widgets.
-pub const SHEEN: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
+/// Liseré des pastilles et interrupteurs.
 pub const RIM: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
 /// Corail des erreurs : reste le même quel que soit le thème.
 pub const ALERT: Color32 = Color32::from_rgb(255, 122, 122);
 
 const PANEL_ALPHA: u8 = 107;
-const GLASS_TINT_ALPHA: u8 = 77;
+const WINDOW_BASE: u8 = 12;
 const CELL_EMPTY_ALPHA: u8 = 20;
 const CELL_HOVER_ALPHA: u8 = 44;
 const CELL_FULL_ALPHA: u8 = 200;
@@ -119,14 +116,20 @@ impl Theme {
         }
     }
 
+    /// Fond opaque de la fenêtre : le panneau translucide des widgets tel qu'il rend
+    /// posé sur un fond sombre.
+    pub fn window(self) -> Color32 {
+        let [r, g, b] = self.palette().panel;
+        let over = |c: u8| {
+            ((c as u16 * PANEL_ALPHA as u16 + WINDOW_BASE as u16 * (255 - PANEL_ALPHA as u16))
+                / 255) as u8
+        };
+        Color32::from_rgb(over(r), over(g), over(b))
+    }
+
     pub fn panel(self) -> Color32 {
         let [r, g, b] = self.palette().panel;
         Color32::from_rgba_unmultiplied(r, g, b, PANEL_ALPHA)
-    }
-
-    pub fn glass_tint(self) -> Color32 {
-        let [r, g, b] = self.palette().panel;
-        Color32::from_rgba_unmultiplied(r, g, b, GLASS_TINT_ALPHA)
     }
 
     fn cell_alpha(self, alpha: u8) -> Color32 {

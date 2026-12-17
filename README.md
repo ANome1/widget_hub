@@ -1,8 +1,8 @@
 # widget_hub
 
-Une fenêtre pour gérer les widgets de bureau [Contributions](https://github.com/ANome1/Github_widget) et [Claude Usage](https://github.com/ANome1/claude_usage) : installer, mettre à jour, désinstaller, lancer, arrêter, démarrer avec Windows, et choisir un rendu commun. Écrit en Rust avec egui, même famille visuelle que les widgets.
+Une app de bureau pour gérer les widgets de bureau [Contributions](https://github.com/ANome1/Github_widget) et [Claude Usage](https://github.com/ANome1/claude_usage) : installer, mettre à jour, désinstaller, lancer, arrêter, démarrer avec Windows, et choisir un rendu commun. Écrit en Rust avec egui : fenêtre Windows classique (barre de titre, redimensionnable), aux couleurs des widgets.
 
-![Le hub en style classique, thème violet](docs/hub.png)
+![Le hub, thème violet](docs/hub.png)
 
 Chaque widget reste installable seul avec son `Setup.exe` : le hub ne fait que piloter ces installeurs.
 
@@ -20,7 +20,9 @@ Chaque widget reste installable seul avec son `Setup.exe` : le hub ne fait que p
 
 **Désinstaller** demande un second clic (« Confirmer ») dans les 4 s, puis lance le désinstalleur du widget.
 
-**Apparence** : classique ou verre liquide, six couleurs. Le choix vaut pour le hub et pour chaque widget installé : le hub écrit `look` et `theme` dans `%APPDATA%\<widget>\config.json` sans toucher aux autres réglages, puis relance les widgets ouverts (ils ne relisent leur config qu'au démarrage). Il attend 1,2 s après le dernier clic, pour ne pas relancer les widgets à chaque pastille essayée.
+**Réglages** d'un widget : son rendu (classique ou verre liquide), sa couleur, et ses options à lui, déclarées dans son `widget.json` (position verrouillée, blocs affichés de Claude Usage…). **Même rendu pour tous les widgets** applique un rendu et une couleur à tous ceux installés ; la fenêtre du hub prend la couleur choisie.
+
+Le hub écrit seulement les clés changées dans `%APPDATA%\<widget>\config.json`, sans toucher à la position ni au reste, puis relance le widget s'il tournait (les widgets ne relisent leur config qu'au démarrage). Il attend 1,2 s après le dernier clic, pour ne pas relancer un widget à chaque pastille essayée.
 
 ## `widget.json`
 
@@ -37,9 +39,15 @@ Chaque release d'un widget joint un `widget.json` à côté de son installeur :
   "run_value": "claude-usage",
   "config_dir": "claude-usage",
   "installer": "Claude-Usage-Setup-{version}.exe",
-  "screenshot": "docs/styles.png"
+  "screenshot": "docs/styles.png",
+  "settings": [
+    { "key": "locked", "label": "Position verrouillée", "default": false },
+    { "key": "sections.today", "label": "Tokens du jour", "default": true }
+  ]
 }
 ```
+
+`settings` liste des interrupteurs : `key` est la clé pointée dans la config du widget, `default` la valeur tant que le widget ne l'a pas écrite. `look` et `theme` n'y figurent pas : le hub les gère pour tous.
 
 Le fichier vient d'Internet : un nom d'exe avec un dossier, un `..`, un AppId qui n'a pas la forme d'un GUID ou qui diffère de celui connu du hub, et le fichier est refusé. Sans `widget.json`, le hub utilise son catalogue intégré (`src/core/catalog.rs`), ce qui couvre les releases 0.1.0 publiées avant la convention.
 

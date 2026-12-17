@@ -26,7 +26,22 @@ pub struct Manifest {
     pub installer: String,
     /// Chemin de la capture dans le dépôt, lu au tag de la release.
     pub screenshot: Option<String>,
+    /// Réglages propres au widget, en plus du rendu (`look`, `theme`) que tous partagent.
+    #[serde(default)]
+    pub settings: Vec<Setting>,
 }
+
+/// Un interrupteur du hub, lu et écrit à `key` dans la config du widget.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Setting {
+    /// Clé pointée dans `config.json`, comme `sections.today`.
+    pub key: String,
+    pub label: String,
+    /// Valeur quand la config du widget n'a pas encore la clé.
+    pub default: bool,
+}
+
+const MAX_SETTINGS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
@@ -85,6 +100,21 @@ impl Manifest {
                 return Err(refuse(field, value));
             }
         }
+        if self.settings.len() > MAX_SETTINGS {
+            return Err(refuse(
+                "settings",
+                &format!("{} réglages", self.settings.len()),
+            ));
+        }
+        for setting in &self.settings {
+            // `look` et `theme` sont gérés par le hub pour tous les widgets.
+            if !is_setting_key(&setting.key) || matches!(setting.key.as_str(), "look" | "theme") {
+                return Err(refuse("settings.key", &setting.key));
+            }
+            if !is_display_text(&setting.label) {
+                return Err(refuse("settings.label", &setting.label));
+            }
+        }
         if let Some(path) = &self.screenshot
             && !is_repo_path(path)
         {
@@ -133,6 +163,17 @@ fn is_braced_guid(value: &str) -> bool {
         && groups
             .iter()
             .all(|g| g.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// `locked`, `sections.today` : trois niveaux au plus, minuscules et `_`.
+fn is_setting_key(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('.').collect();
+    parts.len() <= 3
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.len() <= 32
+                && part.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+        })
 }
 
 /// Chemin relatif dans le dépôt, sans remontée.
@@ -206,6 +247,31 @@ mod tests {
         assert!(Manifest::parse(&with("run_value", r"x\..\RunOnce")).is_err());
         assert!(Manifest::parse(&with("app_id", "F1848318-EB9E-49D9-99B2-AE197B03EA03")).is_err());
         assert!(Manifest::parse(&with("app_id", "{F1848318-EB9E-49D9-99B2-AE197B03EA0}")).is_err());
+    }
+
+    #[test]
+    fn settings_keys_stay_simple() {
+        let with_setting = |key: &str| {
+            let mut json: serde_json::Value = serde_json::from_str(CLAUDE_USAGE).unwrap();
+            json["settings"] =
+                serde_json::json!([{ "key": key, "label": "Bloc", "default": true }]);
+            Manifest::parse(&json.to_string())
+        };
+        assert_eq!(
+            with_setting("sections.today").unwrap().settings[0].key,
+            "sections.today"
+        );
+        for key in [
+            "theme",
+            "look",
+            "",
+            "a..b",
+            "Sections.Today",
+            "a.b.c.d",
+            "x\\y",
+        ] {
+            assert!(with_setting(key).is_err(), "{key:?} accepté");
+        }
     }
 
     #[test]
