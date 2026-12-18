@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use eframe::egui::Pos2;
 use serde::{Deserialize, Serialize};
 
-use hub_core::catalog::KNOWN;
+use hub_core::catalog;
 
 use crate::journal;
 use crate::style::{Look, Theme};
@@ -48,10 +48,10 @@ impl Config {
             theme: Theme,
         }
         let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-        let found = KNOWN.iter().find_map(|known| {
+        let found = catalog::builtin().into_iter().find_map(|entry| {
             let path = appdata
                 .as_ref()?
-                .join(known.manifest().config_dir)
+                .join(entry.manifest.config_dir)
                 .join("config.json");
             serde_json::from_str::<Appearance>(&fs::read_to_string(path).ok()?).ok()
         });

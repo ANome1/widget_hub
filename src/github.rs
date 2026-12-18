@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::ColorImage;
-use hub_core::catalog::OWNER;
+use hub_core::catalog::{self, Entry, HUB_REPO, OWNER};
 use hub_core::digest::Sha256Writer;
 use hub_core::manifest::{self, Manifest};
 use hub_core::release::{self, Asset, Release};
@@ -47,6 +47,13 @@ impl GitHub {
         let url = format!("{API}/{OWNER}/{repo}/releases/latest");
         let text = self.get_text(&url, "application/vnd.github+json")?;
         release::parse(&text).map_err(|error| error.to_string())
+    }
+
+    /// Le catalogue de la branche par défaut du dépôt du hub.
+    pub fn catalogue(&self) -> Result<Vec<Entry>, String> {
+        let url = format!("{RAW}/{OWNER}/{HUB_REPO}/HEAD/{}", catalog::FILE_NAME);
+        let text = self.get_text(&url, "application/json")?;
+        catalog::parse(&text)
     }
 
     /// Le `widget.json` de la release s'il est lisible, sinon `fallback` (catalogue

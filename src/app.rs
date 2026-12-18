@@ -6,7 +6,7 @@ use eframe::egui::{
     Stroke, StrokeKind, TextFormat, Vec2, WidgetInfo,
     text::{LayoutJob, TextWrapping},
 };
-use hub_core::catalog::{KNOWN, Known};
+use hub_core::catalog::{self, Entry};
 use hub_core::manifest::Manifest;
 use hub_core::version::{self, Offer};
 use serde_json::Value;
@@ -51,9 +51,9 @@ struct Row {
 }
 
 impl Row {
-    fn new(known: &Known) -> Self {
+    fn new(entry: &Entry) -> Self {
         Self {
-            manifest: known.manifest(),
+            manifest: entry.manifest.clone(),
             remote: RemoteState::Loading,
             local: LocalState::default(),
             job: Job::Idle,
@@ -118,6 +118,14 @@ impl Row {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    /// Widgets installés : lancer, régler, mettre à jour, désinstaller.
+    Mine,
+    /// Tous les widgets du catalogue, installés ou non.
+    Catalogue,
+}
+
 enum AppearanceNote {
     Applied,
     Pending,
@@ -126,6 +134,7 @@ enum AppearanceNote {
 
 pub struct HubApp {
     rows: Vec<Row>,
+    tab: Tab,
     worker: Worker,
     config: Config,
     /// Réponses GitHub encore attendues depuis le dernier « Actualiser ».
@@ -140,11 +149,13 @@ pub struct HubApp {
 
 impl HubApp {
     pub fn new(ctx: &egui::Context, config: Config) -> Self {
+        let rows: Vec<Row> = catalog::builtin().iter().map(Row::new).collect();
         Self {
-            rows: KNOWN.iter().map(Row::new).collect(),
+            pending_remotes: rows.len(),
+            rows,
+            tab: Tab::Mine,
             worker: Worker::spawn(ctx.clone()),
             config,
-            pending_remotes: KNOWN.len(),
             appearance_due: None,
             appearance_note: AppearanceNote::Applied,
             recolor_titlebar: true,
@@ -171,6 +182,11 @@ impl HubApp {
 
     fn receive(&mut self, msg: Msg, ctx: &egui::Context) {
         match msg {
+            Msg::Added(entry) => {
+                // Le worker enverra sa release dans la même actualisation.
+                self.rows.push(Row::new(&entry));
+                self.pending_remotes += 1;
+            }
             Msg::Manifest(index, manifest) => self.rows[index].manifest = manifest,
             Msg::Remote(index, remote) => {
                 self.pending_remotes = self.pending_remotes.saturating_sub(1);
@@ -354,12 +370,10 @@ impl eframe::App for HubApp {
                     theme,
                 };
                 self.header(ui, &mut pen);
-                for index in 0..self.rows.len() {
-                    pen.rule();
-                    self.row(ui, &mut pen, index);
+                match self.tab {
+                    Tab::Mine => self.mine(ui, &mut pen),
+                    Tab::Catalogue => self.catalogue(ui, &mut pen),
                 }
-                pen.rule();
-                self.footer(ui, &mut pen);
 
                 // Le contenu est peint à la main : on réserve sa hauteur pour que la barre
                 // de défilement sache jusqu'où aller.
@@ -381,7 +395,21 @@ impl eframe::App for HubApp {
 impl HubApp {
     fn header(&mut self, ui: &mut egui::Ui, pen: &mut Pen) {
         let top = pen.y;
-        pen.label("Widgets");
+        let mut x = pen.left;
+        for (tab, label) in [(Tab::Mine, "Mes widgets"), (Tab::Catalogue, "Catalogue")] {
+            let kind = if self.tab == tab {
+                Pill::Selected
+            } else {
+                Pill::Quiet
+            };
+            let r = pen.pill(ui, Pos2::new(x, top), label, kind, true);
+            r.widget_info(|| WidgetInfo::selected(Role::Tab, true, self.tab == tab, label));
+            x = r.rect.right() + 6.0;
+            if r.clicked() {
+                self.tab = tab;
+            }
+        }
+        pen.y = top + Pen::PILL_HEIGHT + 14.0;
 
         let refreshing = self.pending_remotes > 0;
         let label = if refreshing {
@@ -389,7 +417,12 @@ impl HubApp {
         } else {
             "Actualiser"
         };
-        let refresh = pen.text_button(ui, Pos2::new(pen.right, top + 6.0), label, !refreshing);
+        let refresh = pen.text_button(
+            ui,
+            Pos2::new(pen.right, top + Pen::PILL_HEIGHT / 2.0),
+            label,
+            !refreshing,
+        );
         if refresh.clicked() {
             self.refresh();
         }
@@ -417,6 +450,127 @@ impl HubApp {
             style::TEXT
         };
         pen.line(&summary, style::BODY_SIZE, color);
+    }
+
+    /// Onglet « Mes widgets » : les lignes des widgets installés, puis le rendu commun.
+    fn mine(&mut self, ui: &mut egui::Ui, pen: &mut Pen) {
+        let installed: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| self.rows[i].local.installed.is_some())
+            .collect();
+        if installed.is_empty() {
+            pen.rule();
+            pen.wrapped(
+                "Aucun widget installé pour l'instant.",
+                style::BODY_SIZE,
+                style::TEXT_DIM,
+                1,
+            );
+            pen.y += 6.0;
+            let r = pen.pill(
+                ui,
+                Pos2::new(pen.left, pen.y),
+                "Ouvrir le catalogue",
+                Pill::Primary,
+                true,
+            );
+            if r.clicked() {
+                self.tab = Tab::Catalogue;
+            }
+            pen.y += Pen::PILL_HEIGHT;
+            return;
+        }
+        for index in installed {
+            pen.rule();
+            self.row(ui, pen, index);
+        }
+        pen.rule();
+        self.footer(ui, pen);
+    }
+
+    /// Onglet « Catalogue » : une carte par widget, sur deux colonnes si la place le permet.
+    fn catalogue(&mut self, ui: &mut egui::Ui, pen: &mut Pen) {
+        pen.y += 4.0;
+        let gap = 12.0;
+        let space = pen.right - pen.left;
+        let columns = if space >= 2.0 * style::CARD_MIN_WIDTH + gap {
+            2
+        } else {
+            1
+        };
+        let width = (space - gap * (columns - 1) as f32) / columns as f32;
+        for slot in 0..self.rows.len() {
+            let at = Pos2::new(
+                pen.left + (slot % columns) as f32 * (width + gap),
+                pen.y + (slot / columns) as f32 * (style::CARD_HEIGHT + gap),
+            );
+            let rect = Rect::from_min_size(at, Vec2::new(width, style::CARD_HEIGHT));
+            self.card(ui, pen, slot, rect);
+        }
+        let lines = self.rows.len().div_ceil(columns);
+        pen.y += lines as f32 * (style::CARD_HEIGHT + gap) - gap;
+    }
+
+    fn card(&mut self, ui: &mut egui::Ui, pen: &Pen, index: usize, rect: Rect) {
+        let theme = pen.theme;
+        pen.painter.rect(
+            rect,
+            CornerRadius::same(style::CARD_RADIUS),
+            theme.cell_empty(),
+            Stroke::new(1.0, style::RIM),
+            StrokeKind::Inside,
+        );
+        let inner = rect.shrink(16.0);
+        let row = &self.rows[index];
+        let logo = Rect::from_min_size(inner.min, Vec2::splat(style::CARD_LOGO));
+        if let Some(texture) = &row.logo {
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            pen.painter.image(texture.id(), logo, uv, Color32::WHITE);
+        }
+        let mut col = Pen {
+            painter: pen.painter,
+            left: inner.left(),
+            right: inner.right(),
+            y: logo.bottom() + 12.0,
+            theme,
+        };
+        col.line(&row.manifest.name, style::NAME_SIZE, style::TEXT);
+        col.y -= 2.0;
+        col.wrapped(&row.manifest.summary, style::SMALL_SIZE, style::TEXT_DIM, 3);
+
+        // Bas de carte : état sur une ligne, puis le bouton.
+        let offer = row.offer();
+        let button_y = inner.bottom() - Pen::PILL_HEIGHT;
+        col.y = button_y - 24.0;
+        let (status, color) = match &row.job {
+            Job::Busy(stage) => (stage_text(stage), style::TEXT),
+            Job::Failed(error) => (error.clone(), style::ALERT),
+            Job::Idle => card_status(offer, &row.remote, theme),
+        };
+        col.line(&status, style::SMALL_SIZE, color);
+
+        let busy = matches!(row.job, Job::Busy(_));
+        let at = Pos2::new(inner.left(), button_y);
+        match offer {
+            Offer::Install(_) | Offer::Update { .. } => {
+                let label = if matches!(offer, Offer::Install(_)) {
+                    "Installer"
+                } else {
+                    "Mettre à jour"
+                };
+                if col.pill(ui, at, label, Pill::Primary, !busy).clicked() {
+                    self.order(index, Order::Install(index));
+                }
+            }
+            Offer::Current(_) | Offer::Installed(_) => {
+                if col
+                    .pill(ui, at, "Dans Mes widgets", Pill::Quiet, true)
+                    .clicked()
+                {
+                    self.tab = Tab::Mine;
+                }
+            }
+            Offer::Nothing => {}
+        }
     }
 
     fn row(&mut self, ui: &mut egui::Ui, pen: &mut Pen, index: usize) {
@@ -662,6 +816,36 @@ fn look_and_theme(
     (look, theme)
 }
 
+/// État d'une carte du catalogue, sur une ligne.
+fn card_status(offer: Offer, remote: &RemoteState, theme: Theme) -> (String, Color32) {
+    match (offer, remote) {
+        (Offer::Install(v), _) => (format!("Version {v}"), style::TEXT_DIM),
+        (Offer::Update { from, to }, _) => {
+            (format!("{from} installé · {to} disponible"), theme.accent())
+        }
+        (Offer::Current(v) | Offer::Installed(v), _) => (format!("{v} installé"), style::TEXT_DIM),
+        (Offer::Nothing, RemoteState::Loading) => {
+            ("Lecture de la release…".into(), style::TEXT_DIM)
+        }
+        (Offer::Nothing, RemoteState::Failed(error)) => (error.clone(), style::ALERT),
+        (Offer::Nothing, RemoteState::Ready(_)) => {
+            ("Pas d'installeur publié".into(), style::TEXT_DIM)
+        }
+    }
+}
+
+fn stage_text(stage: &Stage) -> String {
+    match stage {
+        Stage::Downloading { received, total } => {
+            let percent = (*received as f32 / (*total).max(1) as f32 * 100.0).min(100.0);
+            format!("Téléchargement {} %", percent.round())
+        }
+        Stage::Installing => "Installation…".into(),
+        Stage::Uninstalling => "Désinstallation…".into(),
+        Stage::Working => "Un instant…".into(),
+    }
+}
+
 fn status_line(
     offer: Offer,
     remote: &RemoteState,
@@ -783,18 +967,14 @@ impl Pen<'_> {
 
     /// Dix cases comme les barres de Claude Usage, puis l'étape en texte.
     fn progress(&mut self, stage: &Stage) {
-        let (fraction, text) = match stage {
+        let fraction = match stage {
             Stage::Downloading { received, total } => {
-                let percent = (*received as f32 / (*total).max(1) as f32 * 100.0).min(100.0);
-                (
-                    Some(percent),
-                    format!("Téléchargement {} %", percent.round()),
-                )
+                Some((*received as f32 / (*total).max(1) as f32 * 100.0).min(100.0))
             }
-            Stage::Installing => (Some(100.0), "Installation…".into()),
-            Stage::Uninstalling => (None, "Désinstallation…".into()),
-            Stage::Working => (None, "Un instant…".into()),
+            Stage::Installing => Some(100.0),
+            Stage::Uninstalling | Stage::Working => None,
         };
+        let text = stage_text(stage);
         let cell = Vec2::splat(style::CELL);
         let middle = self.y + 8.0;
         let mut x = self.left;

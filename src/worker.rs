@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use eframe::egui::{self, ColorImage};
-use hub_core::catalog::{KNOWN, Known};
+use hub_core::catalog::{self, Entry};
 use hub_core::manifest::Manifest;
 use hub_core::release::{Asset, Release};
 use serde_json::Value;
@@ -45,6 +45,9 @@ pub enum Stage {
 }
 
 pub enum Msg {
+    /// Widget ajouté au catalogue depuis la dernière release du hub ; sa ligne vient
+    /// après les autres.
+    Added(Entry),
     Manifest(usize, Manifest),
     Remote(usize, Result<Remote, String>),
     /// Logo publié avec la release, à la place de celui intégré au hub.
@@ -84,6 +87,7 @@ struct Runner {
     tx: Sender<Msg>,
     ctx: egui::Context,
     github: GitHub,
+    entries: Vec<Entry>,
     manifests: Vec<Manifest>,
     remotes: Vec<Option<Remote>>,
     local: Vec<LocalState>,
@@ -95,13 +99,16 @@ impl Runner {
             tx,
             ctx,
             github: GitHub::new(),
-            manifests: KNOWN.iter().map(Known::manifest).collect(),
-            remotes: vec![None; KNOWN.len()],
+            entries: catalog::builtin(),
+            manifests: Vec::new(),
+            remotes: Vec::new(),
             local: Vec::new(),
         }
     }
 
     fn run(mut self, inbox: Receiver<Order>) {
+        self.manifests = self.entries.iter().map(|e| e.manifest.clone()).collect();
+        self.remotes = vec![None; self.entries.len()];
         self.scan();
         loop {
             match inbox.recv_timeout(LOCAL_SCAN) {
@@ -176,14 +183,29 @@ impl Runner {
     }
 
     fn refresh(&mut self) {
-        for (index, known) in KNOWN.iter().enumerate() {
-            let remote = self.github.latest(known.repo).map(|release| {
+        match self.github.catalogue() {
+            Ok(fetched) => {
+                for entry in catalog::additions(&self.entries, fetched) {
+                    self.entries.push(entry.clone());
+                    self.manifests.push(entry.manifest.clone());
+                    self.remotes.push(None);
+                    self.post(Msg::Added(entry));
+                }
+            }
+            Err(error) => journal::error("catalogue en ligne non lu, liste intégrée gardée", error),
+        }
+        for index in 0..self.entries.len() {
+            let Entry {
+                repo,
+                manifest: listed,
+            } = self.entries[index].clone();
+            let remote = self.github.latest(&repo).map(|release| {
                 let manifest = self
                     .github
-                    .manifest(&release, known.manifest())
+                    .manifest(&release, listed.clone())
                     .unwrap_or_else(|error| {
-                        journal::error(known.repo, &error);
-                        known.manifest()
+                        journal::error(&repo, &error);
+                        listed.clone()
                     });
                 let installer = release
                     .asset(&manifest.installer_for(&release.version.to_string()))
@@ -197,7 +219,7 @@ impl Runner {
             if remote.is_ok()
                 && let Some(path) = &self.manifests[index].logo
             {
-                match self.github.logo(known.repo, path) {
+                match self.github.logo(&repo, path) {
                     Ok(image) => self.post(Msg::Logo(index, image)),
                     Err(error) => journal::error("logo non chargé, logo intégré gardé", error),
                 }

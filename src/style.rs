@@ -17,6 +17,11 @@ pub const CELL_RADIUS: f32 = 3.0;
 
 /// Logo d'un widget dans sa ligne, en points.
 pub const LOGO_SIZE: f32 = 56.0;
+/// Cartes du catalogue : deux colonnes dès que chacune a cette largeur.
+pub const CARD_MIN_WIDTH: f32 = 190.0;
+pub const CARD_HEIGHT: f32 = 214.0;
+pub const CARD_RADIUS: u8 = 14;
+pub const CARD_LOGO: f32 = 44.0;
 /// Les logos sont réduits à ce côté en pixels (2× pour les écrans à 200 %).
 pub const LOGO_PIXELS: u32 = 112;
 
