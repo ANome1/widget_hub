@@ -10,7 +10,7 @@ Chaque widget reste installable seul avec son `Setup.exe` : le hub ne fait que p
 
 Deux onglets : **Mes widgets**, les widgets installés, et **Catalogue**, une carte par widget disponible pour l'installer, le mettre à jour ou le désinstaller (second clic « Confirmer »).
 
-Le catalogue est `catalogue.json`, à la racine de ce dépôt, écrit à la main. Le hub en garde une copie pour le hors-ligne et relit celle de la branche par défaut à chaque **Actualiser**. Pour publier un nouveau widget, on ajoute son dépôt et son manifeste à la liste et on pousse, sans nouvelle version du hub. Seuls les dépôts publics sont lus, sans jeton. Un widget retiré de la liste reste affiché jusqu'au prochain lancement.
+Le catalogue se découvre tout seul : chaque dépôt public d'ANome1 qui porte le sujet GitHub `nome-widget` est un widget, décrit par le `widget.json` à la racine de sa branche par défaut. Pour publier un nouveau widget, on lui met ce sujet, son `widget.json` et une release, sans toucher au hub. Une seule lecture de l'API par **Actualiser**, sans jeton. `catalogue.json` n'est plus que la liste intégrée à l'exe pour le premier lancement et le hors-ligne. Un widget dont on retire le sujet reste affiché jusqu'au prochain lancement.
 
 | Ligne d'un widget | D'où ça vient |
 |---|---|
@@ -53,7 +53,7 @@ Chaque release d'un widget joint un `widget.json` à côté de son installeur :
 
 `settings` liste des interrupteurs : `key` est la clé pointée dans la config du widget, `default` la valeur tant que le widget ne l'a pas écrite. `look` et `theme` n'y figurent pas : le hub les gère pour tous.
 
-Le fichier vient d'Internet : un nom d'exe avec un dossier, un `..`, un AppId qui n'a pas la forme d'un GUID ou qui diffère de celui connu du hub, et le fichier est refusé. Sans `widget.json`, le hub utilise le manifeste de `catalogue.json`, ce qui couvre les releases 0.1.0 publiées avant la convention.
+Le fichier vient d'Internet : un nom d'exe avec un dossier, un `..`, un AppId qui n'a pas la forme d'un GUID ou qui diffère de celui connu du hub, et le fichier est refusé. Sans `widget.json` dans la release, le hub utilise celui de la branche par défaut.
 
 ## Construire
 

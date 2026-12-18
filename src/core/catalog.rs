@@ -1,16 +1,17 @@
-//! Catalogue des widgets : `catalogue.json` à la racine du dépôt du hub, écrit à la main.
-//! Une copie est dans l'exe pour le hors-ligne ; la version de la branche par défaut,
-//! lue à chaque actualisation, ajoute les widgets publiés depuis, sans nouvelle release
-//! du hub. Le `widget.json` d'une release prend le pas sur le manifeste du catalogue.
+//! Catalogue des widgets. En ligne, il se découvre : chaque dépôt public de `OWNER` qui
+//! porte le sujet GitHub `TOPIC` est un widget, décrit par le `widget.json` de sa branche
+//! par défaut. `catalogue.json`, à la racine du dépôt du hub, n'est plus que la liste
+//! intégrée à l'exe pour le premier lancement et le hors-ligne. Le `widget.json` d'une
+//! release prend le pas sur ces deux manifestes.
 
 use serde::Deserialize;
 
 use crate::manifest::Manifest;
 
 pub const OWNER: &str = "ANome1";
-/// Dépôt qui porte `catalogue.json`.
-pub const HUB_REPO: &str = "widget_hub";
 pub const FILE_NAME: &str = "catalogue.json";
+/// Sujet GitHub qui fait d'un dépôt un widget du catalogue.
+pub const TOPIC: &str = "nome-widget";
 const BUILTIN: &str = include_str!("../../catalogue.json");
 const MAX_WIDGETS: usize = 64;
 
@@ -64,6 +65,47 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
         entries.push(entry);
     }
     Ok(entries)
+}
+
+/// Ce que l'API GitHub dit d'un dépôt, dans la liste des dépôts de `OWNER`.
+#[derive(Deserialize)]
+struct Repo {
+    name: String,
+    #[serde(default)]
+    topics: Vec<String>,
+    #[serde(default)]
+    fork: bool,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    private: bool,
+}
+
+/// Noms des dépôts de widgets dans une page de `GET /users/{OWNER}/repos` : publics,
+/// ni forks ni archivés, avec le sujet `TOPIC`.
+pub fn widget_repos(text: &str) -> Result<Vec<String>, String> {
+    let repos: Vec<Repo> =
+        serde_json::from_str(text).map_err(|error| format!("liste des dépôts : {error}"))?;
+    Ok(repos
+        .into_iter()
+        .filter(|r| !r.fork && !r.archived && !r.private)
+        .filter(|r| r.topics.iter().any(|t| t == TOPIC))
+        .filter(|r| is_repo_name(&r.name))
+        .map(|r| r.name)
+        .take(MAX_WIDGETS)
+        .collect())
+}
+
+/// Ligne du catalogue pour un dépôt découvert, d'après son `widget.json`.
+pub fn discovered(repo: &str, manifest: &str) -> Result<Entry, String> {
+    if !is_repo_name(repo) {
+        return Err(format!("dépôt « {repo} » refusé"));
+    }
+    let manifest = Manifest::parse(manifest).map_err(|error| format!("{repo} : {error}"))?;
+    Ok(Entry {
+        repo: repo.to_owned(),
+        manifest,
+    })
 }
 
 /// Le catalogue livré avec l'exe.
@@ -154,6 +196,32 @@ mod tests {
     fn unknown_schema_is_refused() {
         let text = catalogue(&[("a", "a", A)]).replacen("\"schema\":1", "\"schema\":2", 1);
         assert!(parse(&text).is_err());
+    }
+
+    #[test]
+    fn only_public_tagged_repos_are_widgets() {
+        let text = serde_json::json!([
+            { "name": "claude_usage", "topics": ["nome-widget", "rust"] },
+            { "name": "widget_hub", "topics": ["rust"] },
+            { "name": "fourche", "topics": ["nome-widget"], "fork": true },
+            { "name": "vieux", "topics": ["nome-widget"], "archived": true },
+            { "name": "sans_sujet" },
+            { "name": "lanceur", "topics": ["nome-widget"] }
+        ])
+        .to_string();
+        assert_eq!(widget_repos(&text).unwrap(), ["claude_usage", "lanceur"]);
+    }
+
+    #[test]
+    fn discovered_entries_check_name_and_manifest() {
+        let manifest = serde_json::json!({
+            "schema": 1, "id": "a", "name": "A", "summary": "Widget", "exe": "a.exe",
+            "app_id": A, "run_value": "a", "config_dir": "a", "installer": "Setup-{version}.exe"
+        })
+        .to_string();
+        assert_eq!(discovered("a", &manifest).unwrap().manifest.id, "a");
+        assert!(discovered("a/b", &manifest).is_err());
+        assert!(discovered("a", "{}").is_err());
     }
 
     #[test]

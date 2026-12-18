@@ -7,16 +7,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::ColorImage;
-use hub_core::catalog::{self, Entry, HUB_REPO, OWNER};
+use hub_core::catalog::{self, Entry, OWNER};
 use hub_core::digest::Sha256Writer;
 use hub_core::manifest::{self, Manifest};
 use hub_core::release::{self, Asset, Release};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
+use crate::journal;
 use crate::logos;
 
 const API: &str = "https://api.github.com/repos";
+const USERS: &str = "https://api.github.com/users";
 const RAW: &str = "https://raw.githubusercontent.com";
 const MAX_JSON: u64 = 512 * 1024;
 const MAX_LOGO: u64 = 2 * 1024 * 1024;
@@ -49,11 +51,26 @@ impl GitHub {
         release::parse(&text).map_err(|error| error.to_string())
     }
 
-    /// Le catalogue de la branche par défaut du dépôt du hub.
+    /// Les widgets publiés : dépôts publics de `OWNER` qui portent le sujet
+    /// `catalog::TOPIC`, chacun décrit par le `widget.json` de sa branche par défaut. Un
+    /// seul appel à l'API, puis des lectures `raw` qui ne comptent pas dans sa limite. Un
+    /// dépôt sans `widget.json` lisible est sauté et noté au journal.
     pub fn catalogue(&self) -> Result<Vec<Entry>, String> {
-        let url = format!("{RAW}/{OWNER}/{HUB_REPO}/HEAD/{}", catalog::FILE_NAME);
-        let text = self.get_text(&url, "application/json")?;
-        catalog::parse(&text)
+        let url =
+            format!("{USERS}/{OWNER}/repos?type=owner&sort=created&direction=asc&per_page=100");
+        let text = self.get_text(&url, "application/vnd.github+json")?;
+        let mut entries = Vec::new();
+        for repo in catalog::widget_repos(&text)? {
+            let url = format!("{RAW}/{OWNER}/{repo}/HEAD/{}", manifest::FILE_NAME);
+            match self
+                .get_text(&url, "application/json")
+                .and_then(|text| catalog::discovered(&repo, &text))
+            {
+                Ok(entry) => entries.push(entry),
+                Err(error) => journal::error("widget ignoré", error),
+            }
+        }
+        Ok(entries)
     }
 
     /// Le `widget.json` de la release s'il est lisible, sinon `fallback` (catalogue
