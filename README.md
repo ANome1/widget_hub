@@ -8,7 +8,7 @@ Chaque widget reste installable seul avec son `Setup.exe` : le hub ne fait que p
 
 ## Ce qu'il fait
 
-Deux onglets : **Mes widgets**, les widgets installés, et **Catalogue**, une carte par widget disponible avec son bouton Installer.
+Deux onglets : **Mes widgets**, les widgets installés, et **Catalogue**, une carte par widget disponible pour l'installer, le mettre à jour ou le désinstaller (second clic « Confirmer »).
 
 Le catalogue est `catalogue.json`, à la racine de ce dépôt, écrit à la main. Le hub en garde une copie pour le hors-ligne et relit celle de la branche par défaut à chaque **Actualiser**. Pour publier un nouveau widget, on ajoute son dépôt et son manifeste à la liste et on pousse, sans nouvelle version du hub. Seuls les dépôts publics sont lus, sans jeton. Un widget retiré de la liste reste affiché jusqu'au prochain lancement.
 

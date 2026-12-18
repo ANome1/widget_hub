@@ -549,27 +549,41 @@ impl HubApp {
         col.line(&status, style::SMALL_SIZE, color);
 
         let busy = matches!(row.job, Job::Busy(_));
+        let installed = row.local.installed.is_some();
+        let confirming = row.confirm_uninstall.is_some();
         let at = Pos2::new(inner.left(), button_y);
-        match offer {
-            Offer::Install(_) | Offer::Update { .. } => {
-                let label = if matches!(offer, Offer::Install(_)) {
-                    "Installer"
+        let primary = match offer {
+            Offer::Install(_) => Some("Installer"),
+            Offer::Update { .. } => Some("Mettre à jour"),
+            _ => None,
+        };
+        if let Some(label) = primary
+            && col.pill(ui, at, label, Pill::Primary, !busy).clicked()
+        {
+            self.order(index, Order::Install(index));
+        }
+        // Désinstaller à droite, avec le même second clic que dans Mes widgets.
+        if installed {
+            let (label, kind) = if confirming {
+                ("Confirmer", Pill::Danger)
+            } else {
+                ("Désinstaller", Pill::Quiet)
+            };
+            let width = col.pill_width(label);
+            let r = col.pill(
+                ui,
+                Pos2::new(inner.right() - width, button_y),
+                label,
+                kind,
+                !busy,
+            );
+            if r.clicked() {
+                if confirming {
+                    self.order(index, Order::Uninstall(index));
                 } else {
-                    "Mettre à jour"
-                };
-                if col.pill(ui, at, label, Pill::Primary, !busy).clicked() {
-                    self.order(index, Order::Install(index));
+                    self.rows[index].confirm_uninstall = Some(Instant::now());
                 }
             }
-            Offer::Current(_) | Offer::Installed(_) => {
-                if col
-                    .pill(ui, at, "Dans Mes widgets", Pill::Quiet, true)
-                    .clicked()
-                {
-                    self.tab = Tab::Mine;
-                }
-            }
-            Offer::Nothing => {}
         }
     }
 
