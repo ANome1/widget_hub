@@ -19,6 +19,11 @@
             "key": "locked",
             "label": "Position verrouillée",
             "default": false
+          },
+          {
+            "key": "magnet",
+            "label": "Disposition magnétique",
+            "default": true
           }
         ]
       }
@@ -41,6 +46,11 @@
             "key": "locked",
             "label": "Position verrouillée",
             "default": false
+          },
+          {
+            "key": "magnet",
+            "label": "Disposition magnétique",
+            "default": true
           },
           {
             "key": "sections.limits",
