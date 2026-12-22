@@ -15,6 +15,7 @@ use crate::config::Config;
 use crate::fonts;
 use crate::journal;
 use crate::local::{LocalState, WidgetSettings};
+use crate::secrets;
 use crate::style::{self, Look, Theme};
 use crate::titlebar;
 use crate::worker::{Msg, Order, Remote, Stage, Worker};
@@ -145,6 +146,10 @@ pub struct HubApp {
     recolor_titlebar: bool,
     content_height: f32,
     worker_lost: bool,
+    /// Un jeton GitHub est enregistré : le catalogue lit aussi les dépôts privés.
+    has_token: bool,
+    token_draft: String,
+    token_note: Option<(String, bool)>,
 }
 
 impl HubApp {
@@ -161,6 +166,9 @@ impl HubApp {
             recolor_titlebar: true,
             content_height: 0.0,
             worker_lost: false,
+            has_token: matches!(secrets::load(), Ok(Some(_))),
+            token_draft: String::new(),
+            token_note: None,
         }
     }
 
@@ -508,6 +516,103 @@ impl HubApp {
         }
         let lines = self.rows.len().div_ceil(columns);
         pen.y += lines as f32 * (style::CARD_HEIGHT + gap) - gap;
+        pen.rule();
+        self.private_repos(ui, pen);
+    }
+
+    /// Jeton GitHub : sans lui, le catalogue ne voit que les dépôts publics.
+    fn private_repos(&mut self, ui: &mut egui::Ui, pen: &mut Pen) {
+        pen.label("Dépôts privés");
+        if self.has_token {
+            pen.wrapped(
+                "Jeton GitHub enregistré dans le Gestionnaire d'identification de Windows : \
+                 le catalogue montre aussi tes widgets en dépôt privé.",
+                style::SMALL_SIZE,
+                style::TEXT_DIM,
+                3,
+            );
+            pen.y += 4.0;
+            let r = pen.pill(
+                ui,
+                Pos2::new(pen.left, pen.y),
+                "Retirer le jeton",
+                Pill::Danger,
+                true,
+            );
+            pen.y += Pen::PILL_HEIGHT + 6.0;
+            if r.clicked() {
+                match secrets::forget() {
+                    Ok(()) => {
+                        self.has_token = false;
+                        self.token_note = Some(("Jeton retiré".to_owned(), false));
+                        self.send_token(None);
+                    }
+                    Err(error) => {
+                        self.token_note = Some((format!("Jeton non retiré : {error}"), true));
+                    }
+                }
+            }
+        } else {
+            pen.wrapped(
+                "Pour voir tes widgets en dépôt privé, colle un jeton GitHub à accès fin, \
+                 limité à tes dépôts de widgets, en lecture seule sur Contents. Il reste \
+                 dans le Gestionnaire d'identification de Windows, jamais dans un fichier.",
+                style::SMALL_SIZE,
+                style::TEXT_DIM,
+                4,
+            );
+            pen.y += 4.0;
+            let save_width = pen.pill_width("Enregistrer");
+            let field = Rect::from_min_max(
+                Pos2::new(pen.left, pen.y),
+                Pos2::new(pen.right - save_width - 8.0, pen.y + Pen::PILL_HEIGHT),
+            );
+            ui.put(
+                field,
+                egui::TextEdit::singleline(&mut self.token_draft)
+                    .password(true)
+                    .hint_text("github_pat_…")
+                    .font(FontId::proportional(style::SMALL_SIZE))
+                    .desired_width(field.width()),
+            );
+            let ready = !self.token_draft.trim().is_empty();
+            let r = pen.pill(
+                ui,
+                Pos2::new(field.right() + 8.0, pen.y),
+                "Enregistrer",
+                Pill::Primary,
+                ready,
+            );
+            pen.y += Pen::PILL_HEIGHT + 6.0;
+            if r.clicked() {
+                let token = self.token_draft.trim().to_owned();
+                match secrets::save(&token) {
+                    Ok(()) => {
+                        self.token_draft.clear();
+                        self.has_token = true;
+                        self.token_note =
+                            Some(("Jeton enregistré, lecture de GitHub…".to_owned(), false));
+                        self.send_token(Some(token));
+                    }
+                    Err(error) => {
+                        self.token_note = Some((format!("Jeton non enregistré : {error}"), true));
+                    }
+                }
+            }
+        }
+        if let Some((note, alert)) = &self.token_note {
+            let color = if *alert {
+                style::ALERT
+            } else {
+                style::TEXT_DIM
+            };
+            pen.wrapped(note, style::SMALL_SIZE, color, 2);
+        }
+    }
+
+    fn send_token(&mut self, token: Option<String>) {
+        self.pending_remotes = self.rows.len();
+        self.worker.send(Order::Token(token));
     }
 
     fn card(&mut self, ui: &mut egui::Ui, pen: &Pen, index: usize, rect: Rect) {

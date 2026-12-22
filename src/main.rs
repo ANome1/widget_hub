@@ -11,6 +11,7 @@ mod journal;
 mod local;
 mod logos;
 mod monitors;
+mod secrets;
 mod single_instance;
 mod style;
 mod titlebar;
@@ -23,6 +24,9 @@ fn main() -> eframe::Result {
         return Ok(());
     };
 
+    if let Err(error) = secrets::init() {
+        journal::error("Gestionnaire d'identification indisponible", error);
+    }
     let config = config::Config::load();
     let size = style::WINDOW_SIZE;
     let mut viewport = egui::ViewportBuilder::default()

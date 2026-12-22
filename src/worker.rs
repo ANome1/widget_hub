@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::github::GitHub;
 use crate::journal;
 use crate::local::{self, LocalState};
+use crate::secrets;
 use crate::style::{Look, Theme};
 
 /// Relecture du registre et des processus : un widget lancé ou fermé ailleurs apparaît
@@ -29,6 +30,8 @@ pub enum Order {
     Appearance(Look, Theme),
     /// Réglages d'un seul widget : clés pointées de sa config et nouvelles valeurs.
     Configure(usize, Vec<(String, Value)>),
+    /// Nouveau jeton GitHub (ou plus de jeton), suivi d'une actualisation.
+    Token(Option<String>),
 }
 
 #[derive(Debug, Clone)]
@@ -98,7 +101,14 @@ impl Runner {
         Self {
             tx,
             ctx,
-            github: GitHub::new(),
+            github: {
+                let mut github = GitHub::new();
+                match secrets::load() {
+                    Ok(token) => github.set_token(token),
+                    Err(error) => journal::error("jeton GitHub illisible", error),
+                }
+                github
+            },
             entries: catalog::builtin(),
             manifests: Vec::new(),
             remotes: Vec::new(),
@@ -140,6 +150,10 @@ impl Runner {
     fn handle(&mut self, order: Order) {
         match order {
             Order::Refresh => self.refresh(),
+            Order::Token(token) => {
+                self.github.set_token(token);
+                self.refresh();
+            }
             Order::Install(index) => {
                 let result = self.install(index);
                 self.post(Msg::Done(index, result));

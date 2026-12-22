@@ -17,7 +17,7 @@ const MAX_WIDGETS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    /// Dépôt public de `OWNER` qui publie le widget.
+    /// Dépôt de `OWNER` qui publie le widget : public, ou privé lu avec le jeton.
     pub repo: String,
     pub manifest: Manifest,
 }
@@ -71,6 +71,7 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
 #[derive(Deserialize)]
 struct Repo {
     name: String,
+    owner: Owner,
     #[serde(default)]
     topics: Vec<String>,
     #[serde(default)]
@@ -81,14 +82,21 @@ struct Repo {
     private: bool,
 }
 
-/// Noms des dépôts de widgets dans une page de `GET /users/{OWNER}/repos` : publics,
-/// ni forks ni archivés, avec le sujet `TOPIC`.
-pub fn widget_repos(text: &str) -> Result<Vec<String>, String> {
+#[derive(Deserialize)]
+struct Owner {
+    login: String,
+}
+
+/// Noms des dépôts de widgets de `OWNER` dans une liste de dépôts de l'API GitHub : ni
+/// forks ni archivés, avec le sujet `TOPIC`. Les privés seulement si `private` : la liste
+/// vient alors de `GET /user/repos`, lue avec le jeton.
+pub fn widget_repos(text: &str, private: bool) -> Result<Vec<String>, String> {
     let repos: Vec<Repo> =
         serde_json::from_str(text).map_err(|error| format!("liste des dépôts : {error}"))?;
     Ok(repos
         .into_iter()
-        .filter(|r| !r.fork && !r.archived && !r.private)
+        .filter(|r| r.owner.login.eq_ignore_ascii_case(OWNER))
+        .filter(|r| !r.fork && !r.archived && (private || !r.private))
         .filter(|r| r.topics.iter().any(|t| t == TOPIC))
         .filter(|r| is_repo_name(&r.name))
         .map(|r| r.name)
@@ -200,16 +208,26 @@ mod tests {
 
     #[test]
     fn only_public_tagged_repos_are_widgets() {
+        let me = serde_json::json!({ "login": "ANome1" });
         let text = serde_json::json!([
-            { "name": "claude_usage", "topics": ["nome-widget", "rust"] },
-            { "name": "widget_hub", "topics": ["rust"] },
-            { "name": "fourche", "topics": ["nome-widget"], "fork": true },
-            { "name": "vieux", "topics": ["nome-widget"], "archived": true },
-            { "name": "sans_sujet" },
-            { "name": "lanceur", "topics": ["nome-widget"] }
+            { "name": "claude_usage", "owner": me, "topics": ["nome-widget", "rust"] },
+            { "name": "widget_hub", "owner": me, "topics": ["rust"] },
+            { "name": "fourche", "owner": me, "topics": ["nome-widget"], "fork": true },
+            { "name": "vieux", "owner": me, "topics": ["nome-widget"], "archived": true },
+            { "name": "sans_sujet", "owner": me },
+            { "name": "autrui", "owner": { "login": "quelquun" }, "topics": ["nome-widget"] },
+            { "name": "island", "owner": me, "topics": ["nome-widget"], "private": true },
+            { "name": "lanceur", "owner": me, "topics": ["nome-widget"] }
         ])
         .to_string();
-        assert_eq!(widget_repos(&text).unwrap(), ["claude_usage", "lanceur"]);
+        assert_eq!(
+            widget_repos(&text, false).unwrap(),
+            ["claude_usage", "lanceur"]
+        );
+        assert_eq!(
+            widget_repos(&text, true).unwrap(),
+            ["claude_usage", "island", "lanceur"]
+        );
     }
 
     #[test]

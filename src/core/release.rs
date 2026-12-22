@@ -14,7 +14,10 @@ pub struct Release {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
     pub name: String,
+    /// Lien public de téléchargement, sur github.com.
     pub url: String,
+    /// Même fichier par l'API : seul chemin qui marche avec un jeton, dépôt privé compris.
+    pub api_url: Option<String>,
     pub size: u64,
     /// Empreinte SHA-256 en hexadécimal minuscule, calculée par GitHub à l'envoi.
     pub sha256: Option<String>,
@@ -35,6 +38,8 @@ struct RawRelease {
 struct RawAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    url: Option<String>,
     size: u64,
     digest: Option<String>,
 }
@@ -57,6 +62,7 @@ impl std::fmt::Display for ReleaseError {
 }
 
 const DOWNLOAD_PREFIX: &str = "https://github.com/";
+const API_PREFIX: &str = "https://api.github.com/";
 
 pub fn parse(text: &str) -> Result<Release, ReleaseError> {
     let raw: RawRelease =
@@ -74,6 +80,7 @@ pub fn parse(text: &str) -> Result<Release, ReleaseError> {
         .map(|asset| Asset {
             sha256: asset.digest.as_deref().and_then(sha256_hex),
             name: asset.name,
+            api_url: asset.url.filter(|url| url.starts_with(API_PREFIX)),
             url: asset.browser_download_url,
             size: asset.size,
         })

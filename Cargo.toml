@@ -1,6 +1,6 @@
 [package]
 name = "widget-hub"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 
 [lib]
@@ -21,8 +21,10 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock", "s
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+keyring-core = "1.1.0"
 raw-window-handle = "0.6"
 ureq = { version = "3.6.0", default-features = false, features = ["json", "native-tls-no-default"] }
+windows-native-keyring-store = "1.1.0"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_HiDpi"] }
 winreg = "0.56.0"
 

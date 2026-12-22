@@ -12,6 +12,8 @@ Deux onglets : **Mes widgets**, les widgets installés, et **Catalogue**, une ca
 
 Le catalogue se découvre tout seul : chaque dépôt public d'ANome1 qui porte le sujet GitHub `nome-widget` est un widget, décrit par le `widget.json` à la racine de sa branche par défaut. Pour publier un nouveau widget, on lui met ce sujet, son `widget.json` et une release, sans toucher au hub. Une seule lecture de l'API par **Actualiser**, sans jeton. `catalogue.json` n'est plus que la liste intégrée à l'exe pour le premier lancement et le hors-ligne. Un widget dont on retire le sujet reste affiché jusqu'au prochain lancement.
 
+**Dépôts privés.** En bas du Catalogue, on peut coller un jeton GitHub à accès fin (lecture seule sur Contents, limité aux dépôts de widgets). Il est gardé dans le Gestionnaire d'identification de Windows, jamais dans un fichier. Avec lui, le hub liste aussi les dépôts privés d'ANome1 qui portent le sujet, et télécharge leurs releases par l'API. Le jeton ne part que vers `api.github.com` et `raw.githubusercontent.com`. Il n'est jamais renvoyé vers le stockage des fichiers de release, où GitHub redirige. « Retirer le jeton » revient aux seuls dépôts publics.
+
 | Ligne d'un widget | D'où ça vient |
 |---|---|
 | Logo | `logo` du `widget.json` (PNG carré, lu sur la branche par défaut) |
